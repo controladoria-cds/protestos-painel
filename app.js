@@ -9,13 +9,35 @@ const dt = iso => iso ? iso.split('-').reverse().join('/') : '—';
 const today = () => new Date().toLocaleDateString('sv-SE');
 
 // ---------- dados ----------
+const EXP = !!window.__EXPORT; // arquivo exportado: somente leitura, dados embutidos
 let S = load();
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.items) return s; } catch (e) {}
-  const seed = window.SEED || { items: [], imports: [] };
-  return { items: seed.items, imports: seed.imports };
+  let s = null;
+  if (EXP) s = window.__EXPORT.S;
+  else try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  if (!s || !s.items) { const seed = window.SEED || { items: [], imports: [] }; s = { items: seed.items, imports: seed.imports }; }
+  if (!s.hist) { // migra dados antigos: um retrato com o que está em aberto na última importação
+    s.hist = { weeks: {}, months: {} };
+    const d = s.imports.length ? s.imports[s.imports.length - 1].date : null;
+    if (d && s.items.length) snapshot(s.hist, d, new Set(s.items.map(i => i.root || i.cnpj.slice(0, 10))), s.items);
+  }
+  return s;
 }
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => { if (!EXP) localStorage.setItem(KEY, JSON.stringify(S)); };
+
+// Histórico: um retrato por semana (últimas 5) e um por mês (últimos 5). O retrato do mês é o da última consulta dele.
+function monday(iso) { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.toLocaleDateString('sv-SE'); }
+function snapshot(h, date, roots, items) {
+  const rows = {};
+  items.filter(i => i.status !== 'baixado' && roots.has(i.root || i.cnpj.slice(0, 10))).forEach(i => { const r = rows[i.cnpj] ||= [0, 0]; r[0] += i.valor; r[1]++; });
+  [['weeks', monday(date), 5], ['months', date.slice(0, 7), 5]].forEach(([k, key, keep]) => {
+    const st = h[k]; let sn = st[key];
+    if (!sn) { const prev = Object.keys(st).filter(x => x < key).sort().pop(); sn = st[key] = { date, f: prev ? JSON.parse(JSON.stringify(st[prev].f)) : {} }; } // sem retrato do período: parte do anterior
+    Object.keys(sn.f).forEach(c => { if (roots.has(c.slice(0, 10))) delete sn.f[c]; });
+    Object.assign(sn.f, rows); if (date > sn.date) sn.date = date;
+    Object.keys(st).sort().slice(0, -keep).forEach(x => delete st[x]);
+  });
+}
 const fmtCnpj = d => d.replace(/\D/g, '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, '$1.$2.$3/$4-$5');
 const info = c => (window.FILIAIS || {})[c.replace(/\D/g, '')];
 const filialNome = c => { const f = info(c); return f ? `${f.cd} - ${f.nome}` : 'Sem cadastro - ' + c; };
@@ -92,12 +114,70 @@ function ponto(i) {
   if (!k && window.CIDADES[norm(i.cidade)]) k = norm(i.cidade);
   return k ? { k, p: window.CIDADES[k] } : { k: i.uf, p: (window.UFCAP || {})[i.uf] };
 }
+let MAPD = [];
 function mapa(l) {
   const B = window.BRASIL; if (!B) return '';
   const g = {};
-  l.forEach(i => { const o = ponto(i); if (!o.p) return; const x = (o.p[1] - B.lon0) * B.c * B.k, y = (B.lat1 - o.p[0]) * B.k; const d = g[o.k] ||= { x, y, k: o.k, qtd: 0, valor: 0 }; d.qtd++; d.valor += i.valor; });
-  const pts = Object.values(g).sort((a, b) => b.valor - a.valor), mx = Math.max(1, ...pts.map(p => p.valor));
-  return `<svg class="map" viewBox="0 0 ${B.w} ${B.h}" role="img" aria-label="Mapa do Brasil com ${pts.length} locais com protesto"><path d="${B.path}" class="land"/>${pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(6 + Math.sqrt(p.valor / mx) * 18).toFixed(1)}" class="dot"><title>${esc(p.k)}: ${p.qtd} protesto${p.qtd > 1 ? 's' : ''}, ${brl0(p.valor)}</title></circle>`).join('')}</svg>`;
+  l.forEach(i => { const o = ponto(i); if (!o.p) return; const x = (o.p[1] - B.lon0) * B.c * B.k, y = (B.lat1 - o.p[0]) * B.k;
+    const d = g[o.k] ||= { x, y, k: o.k, nome: '', qtd: 0, valor: 0, fil: {} };
+    if (!d.nome && norm(i.cidade) === o.k) d.nome = i.cidade;
+    d.qtd++; d.valor += i.valor; const f = d.fil[i.cnpj] ||= { qtd: 0, valor: 0 }; f.qtd++; f.valor += i.valor; });
+  MAPD = Object.values(g).sort((a, b) => b.valor - a.valor); const mx = Math.max(1, ...MAPD.map(p => p.valor));
+  const tc = t => t.toLowerCase().replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase()).replace(/ (D[aeo]s?) /g, (m, x) => ' ' + x.toLowerCase() + ' ');
+  MAPD.forEach(p => { p.nome = tc(p.nome || p.k); });
+  return `<svg class="map" viewBox="0 0 ${B.w} ${B.h}" role="img" aria-label="Mapa do Brasil com ${MAPD.length} locais com protesto"><path d="${B.path}" class="land"/>${MAPD.map((p, n) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(10 + Math.sqrt(p.valor / mx) * 18).toFixed(1)}" class="dot" data-i="${n}" tabindex="0"/>`).join('')}</svg>`;
+}
+function tipHTML(p) {
+  const f = Object.entries(p.fil).sort((a, b) => b[1].valor - a[1].valor);
+  return `<b>${esc(p.nome)}</b><div class="muted">${p.qtd} protesto${p.qtd > 1 ? 's' : ''} · ${brl0(p.valor)}</div><ul>${f.slice(0, 8).map(([c, x]) => `<li><span>${esc(filialNome(c))}</span><span class="num">${x.qtd}</span></li>`).join('')}${f.length > 8 ? `<li class="muted">+ ${f.length - 8} filiais</li>` : ''}</ul>`;
+}
+function tip(e, show) {
+  const t = $('#tip'), c = e.target.closest && e.target.closest('.dot');
+  if (!show || !c || !MAPD[c.dataset.i]) { t.hidden = true; return; }
+  if (t.dataset.i !== c.dataset.i || t.hidden) { t.innerHTML = tipHTML(MAPD[c.dataset.i]); t.dataset.i = c.dataset.i; }
+  t.hidden = false;
+  const r = c.getBoundingClientRect(), x = e.type === 'mousemove' || e.type === 'mouseover' ? e.clientX + 14 : r.right + 8, y = e.type === 'mousemove' || e.type === 'mouseover' ? e.clientY + 14 : r.top;
+  t.style.left = Math.min(x, innerWidth - t.offsetWidth - 8) + 'px'; t.style.top = Math.min(y, innerHeight - t.offsetHeight - 8) + 'px';
+}
+['mouseover', 'mousemove', 'focusin'].forEach(ev => document.addEventListener(ev, e => tip(e, true)));
+['mouseout', 'focusout'].forEach(ev => document.addEventListener(ev, e => tip(e, false)));
+const hflt = c => (!F.negocio || negocio({ cnpj: c }) === F.negocio) && (!F.regional || regional({ cnpj: c }) === F.regional);
+function histSeries(kind) {
+  const st = S.hist[kind];
+  return Object.keys(st).sort().slice(-5).map(k => { const f = st[k].f, cs = Object.keys(f).filter(hflt);
+    return { key: k, date: st[k].date, f, cs, valor: cs.reduce((x, c) => x + f[c][0], 0), qtd: cs.reduce((x, c) => x + f[c][1], 0) }; });
+}
+const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const plabel = (kind, p) => kind === 'weeks' ? dt(p.date).slice(0, 5) : MES[+p.key.slice(5) - 1] + '/' + p.key.slice(2, 4) + (p.key === today().slice(0, 7) ? ' (parcial)' : '');
+function semanasTitulo(wk) {
+  if (wk.length < 2) return wk.length ? 'Primeira semana registrada: ' + mi(wk[0].valor) : 'Sem semanas registradas';
+  const d = wk[wk.length - 1].valor - wk[wk.length - 2].valor;
+  return d === 0 ? 'Valor igual ao da semana anterior' : `Valor ${d > 0 ? 'subiu' : 'caiu'} ${mi(Math.abs(d))} desde ${dt(wk[wk.length - 2].date)}`;
+}
+function semanasChart(wk) {
+  if (!wk.length) return '<div class="empty">Importe um PDF para começar o histórico.</div>';
+  const mx = Math.max(1, ...wk.map(p => p.valor)), W = 520, H = 200, bw = 56, gap = (W - 5 * bw) / 6;
+  return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por semana">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 140), x = gap + n * (bw + gap), last = n === wk.length - 1;
+    return `<rect x="${x}" y="${164 - h}" width="${bw}" height="${h}" rx="4" class="${last ? 'wk-now' : 'wk-old'}"/><text x="${x + bw / 2}" y="${158 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="186" text-anchor="middle" class="wk-l">${dt(p.date).slice(0, 5)}</text>`; }).join('')}</svg>`;
+}
+function histTabela(kind) {
+  const P = histSeries(kind);
+  if (!P.length) return '<div class="empty">Ainda não há consultas importadas.</div>';
+  const all = [...new Set(P.flatMap(p => p.cs))], v = (p, c) => (p.f[c] || [0])[0], last = P[P.length - 1], prev = P[P.length - 2];
+  all.sort((a, b) => v(last, b) - v(last, a) || P.reduce((x, p) => x + v(p, b) - v(p, a), 0));
+  const delta = d => d === 0 ? '—' : `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${brl0(Math.abs(d))}</span>`;
+  return `<div class="tw"><table><thead><tr><th class="r-">#</th><th>Filial</th>${P.map(p => `<th class="r-">${plabel(kind, p)}</th>`).join('')}${prev ? '<th class="r-">Variação</th>' : ''}</tr></thead><tbody>
+    ${all.map((c, n) => `<tr><td class="r- num">${n + 1}</td><td>${esc(filialNome(c))}</td>${P.map(p => `<td class="r- num">${p.f[c] && hflt(c) ? brl0(v(p, c)) : '—'}</td>`).join('')}${prev ? `<td class="r- num">${delta(v(last, c) - v(prev, c))}</td>` : ''}</tr>`).join('')}
+    <tr class="tot"><td></td><td>Total</td>${P.map(p => `<td class="r- num">${brl0(p.valor)}</td>`).join('')}${prev ? `<td class="r- num">${delta(last.valor - prev.valor)}</td>` : ''}</tr></tbody></table></div>`;
+}
+function abrirHist(kind = 'months') {
+  const d = $('#hist');
+  d.innerHTML = `<div class="dlg-h"><h2>${kind === 'months' ? 'Últimos 5 meses, consolidado' : 'Últimas 5 semanas por filial'}</h2><button class="btn sm" data-x>Fechar</button></div>
+    <div class="tabs"><button class="${kind === 'months' ? 'on' : ''}" data-k="months">Meses</button><button class="${kind === 'weeks' ? 'on' : ''}" data-k="weeks">Semanas</button></div>
+    <p class="muted" style="font-size:12px;margin:8px 0">${kind === 'months' ? 'Cada mês mostra a última consulta dele. O mês corrente aparece como parcial.' : 'Valor em aberto de cada filial em cada consulta semanal.'} Respeita Negócio e Regional.</p>${histTabela(kind)}`;
+  d.querySelector('[data-x]').onclick = () => d.close();
+  d.querySelectorAll('[data-k]').forEach(b => b.onclick = () => abrirHist(b.dataset.k));
+  if (!d.open) d.showModal();
 }
 function painel() {
   const all = pool(), l = byStatus(all), top = porFilial(l);
@@ -112,24 +192,28 @@ function painel() {
   id[3].cls = 'warn';
   const ufs = Object.values(l.reduce((m, i) => { (m[i.uf] ||= { t: i.uf, qtd: 0, valor: 0 }); m[i.uf].qtd++; m[i.uf].valor += i.valor; return m; }, {})).sort((a, b) => b.valor - a.valor).slice(0, 7);
   const maiores = [...l].sort((a, b) => b.valor - a.valor).slice(0, 8);
+  const wk = histSeries('weeks'), dv = wk.length > 1 ? wk[wk.length - 1].valor - wk[wk.length - 2].valor : 0;
 
   $('#app').innerHTML = `
     <h1>${head}</h1>
-    <p class="sub">Consulta de ${dt(cons)}. O PDF não traz a data do protesto, então o tempo pendente conta desde a primeira importação em que o título apareceu.</p>
     ${filtersHTML()}
     <section class="kpis">
-      <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div><div class="n">custas de cancelamento: ${brl0(sum(l, i => i.custas))}</div></div>
+      <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div><div class="n">custas de cancelamento ${brl0(sum(l, i => i.custas))}</div></div>
       <div class="card kpi"><div class="l">Protestos</div><div class="v">${l.length}</div><div class="n">ticket médio ${l.length ? brl0(total / l.length) : '—'}</div></div>
-      <div class="card kpi"><div class="l">Filiais afetadas</div><div class="v">${top.length}</div><div class="n">de ${new Set(S.items.map(i => i.cnpj)).size} com registro</div></div>
+      <div class="card kpi"><div class="l">Filiais com protesto</div><div class="v">${top.length}</div><div class="n">${top.length > 3 ? `3 concentram ${Math.round(share3 * 100)}% do valor` : 'todas entre as maiores'}</div></div>
+      <div class="card kpi"><div class="l">Variação na semana</div><div class="v">${wk.length > 1 ? (dv > 0 ? '+' : dv < 0 ? '−' : '') + brl0(Math.abs(dv)) : '—'}</div><div class="n">${wk.length > 1 ? 'contra a consulta de ' + dt(wk[wk.length - 2].date) : 'sem semana anterior para comparar'}</div></div>
     </section>
     <section class="grid">
       <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique numa filial para ver em qual cartório está. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
       <div class="card"><h2>Onde estão os protestos</h2><div class="muted" style="font-size:12px">Cada ponto é uma filial localizada pelo nome. Maior ponto, maior valor.</div>${mapa(l)}</div>
     </section>
-    <section class="grid3">
-      <div class="card"><h2>Quantos protestos em cada faixa de valor</h2><div class="muted" style="font-size:12px">Quantidade e valor somado.</div><div class="rows">${listRows(fx, 'qtd')}</div></div>
-      <div class="card"><h2>Tempo pendente dos protestos em aberto</h2><div class="rows">${listRows(id, 'qtd')}</div></div>
+    <section class="grid2">
+      <div class="card"><h2>${semanasTitulo(wk)}</h2><div class="muted" style="font-size:12px">Total em aberto em cada consulta semanal. Respeita Negócio e Regional.</div>${semanasChart(wk)}</div>
       <div class="card"><h2>Estados com maior valor</h2><div class="rows">${listRows(ufs, 'valor')}</div></div>
+    </section>
+    <section class="grid2">
+      <div class="card"><h2>Quantos protestos em cada faixa de valor</h2><div class="muted" style="font-size:12px">Quantidade e valor somado.</div><div class="rows">${listRows(fx, 'qtd')}</div></div>
+      <div class="card"><h2>Tempo pendente dos protestos em aberto</h2><div class="muted" style="font-size:12px">Conta desde a primeira importação em que o título apareceu; o PDF não traz a data do protesto.</div><div class="rows">${listRows(id, 'qtd')}</div></div>
     </section>
     <section style="margin-top:32px"><h2>Maiores protestos</h2>${tabela(maiores, true)}
       <div class="actions"><a class="btn" href="#protestos" style="display:inline-flex;align-items:center;text-decoration:none">Ver todos os ${l.length}</a></div></section>`;
@@ -148,8 +232,8 @@ function tabela(l, compact) {
     <td title="${i.cnpj}">${esc(filialNome(i.cnpj))}</td><td>${i.uf}</td><td title="${esc(i.cartorio)}">${esc(i.cidade)}</td>
     <td class="r- num">${brl(i.valor)}</td>${compact ? '' : `<td class="r- num">${i.custas ? brl(i.custas) : '—'}</td>`}
     <td class="r- num ${aberto(i) && dias(i) > 90 ? 'age-hot' : ''}">${dias(i)}</td>
-    <td>${compact ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : `<select data-st="${esc(i.id)}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === i.status ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
-    ${compact ? '' : `<td><input class="obs" data-obs="${esc(i.id)}" value="${esc(i.obs)}" placeholder="Anotar tratativa"></td>`}</tr>`).join('')}</tbody></table></div>`;
+    <td>${compact ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : EXP ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : `<select data-st="${esc(i.id)}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === i.status ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
+    ${compact ? '' : `<td>${EXP ? esc(i.obs) : `<input class="obs" data-obs="${esc(i.id)}" value="${esc(i.obs)}" placeholder="Anotar tratativa">`}</td>`}</tr>`).join('')}</tbody></table></div>`;
 }
 function bindRows(rerender) {
   document.querySelectorAll('[data-st]').forEach(s => s.onchange = () => {
@@ -162,7 +246,7 @@ function bindRows(rerender) {
 }
 function protestos() {
   const l = byStatus(pool()).sort((a, b) => { const x = val(a, sort.k), y = val(b, sort.k); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
-  $('#app').innerHTML = `<h1>${l.length} protestos, ${brl0(sum(l))}</h1><p class="sub">Troque a situação e anote a tratativa direto na linha. Salvo neste navegador.</p>
+  $('#app').innerHTML = `<h1>${l.length} protestos, ${brl0(sum(l))}</h1>
     ${filtersHTML()}${tabela(l)}<div class="actions"><button class="btn" id="csv">Exportar CSV</button></div>`;
   bindFilters(protestos); bindRows(protestos);
   $('#csv').onclick = () => {
@@ -171,15 +255,6 @@ function protestos() {
     const csv = [h, ...rows].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'protestos.csv'; a.click();
   };
-}
-
-// ---------- Filiais (somente leitura, cadastro da planilha) ----------
-function filiais() {
-  const g = porFilial(S.items.filter(aberto));
-  $('#app').innerHTML = `<h1>${g.length} filiais com protesto em aberto</h1>
-    <p class="sub">Código, nome, negócio e regional vêm da lista de filiais (BBOG3839).</p>
-    <div class="tw"><table><thead><tr><th>Filial</th><th>CNPJ</th><th>Negócio</th><th>Regional</th><th>UF</th><th class="r-">Protestos</th><th class="r-">Valor</th><th class="r-">Mais antigo (dias)</th></tr></thead><tbody>
-    ${g.map(x => { const i = { cnpj: x.cnpj }; return `<tr><td>${esc(filialNome(x.cnpj))}</td><td class="num">${x.cnpj}</td><td>${esc(negocio(i))}</td><td>${esc(regional(i))}</td><td>${[...x.ufs].join(', ')}</td><td class="r- num">${x.qtd}</td><td class="r- num">${brl(x.valor)}</td><td class="r- num">${x.maxDias}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
 // ---------- Importar ----------
@@ -198,7 +273,7 @@ function importar() {
   dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over');
   dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); lerPdfs(e.dataTransfer.files); };
   $('#pdf').onchange = e => lerPdfs(e.target.files);
-  $('#wipe').onclick = () => { if (confirm('Apagar protestos, nomes e histórico deste navegador? Não dá para desfazer.')) { localStorage.removeItem(KEY); S = { items: [], imports: [] }; pending = []; msg = 'Dados apagados.'; importar(); asof(); } };
+  $('#wipe').onclick = () => { if (confirm('Apagar protestos, nomes e histórico deste navegador? Não dá para desfazer.')) { localStorage.removeItem(KEY); S = { items: [], imports: [], hist: { weeks: {}, months: {} } }; pending = []; msg = 'Dados apagados.'; importar(); asof(); } };
 }
 const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Sem acesso a ' + src)); document.head.appendChild(s); });
 async function lerPdfs(files) {
@@ -234,36 +309,37 @@ function confirmar(baixa) {
       else { S.items.push({ ...it, root: it.cnpj.slice(0, 10), firstSeen: date, lastSeen: date, status: 'pendente', obs: '', tratativaEm: null, baixadoEm: null }); novos++; }
     }
     if (baixa) S.items.forEach(x => { if (roots.has(x.root) && !ids.has(x.id) && aberto(x)) { x.status = 'baixado'; x.baixadoEm = date; x.obs = (x.obs ? x.obs + ' · ' : '') + 'Sumiu da consulta de ' + dt(date); bx++; } });
+    snapshot(S.hist, date, roots, S.items);
     S.imports.push({ date, file: name, count: r.items.length });
   }
   save(); pending = []; msg = `Importado: ${novos} novos, ${atual} já conhecidos, ${bx} baixados.${aviso}`; importar(); asof();
 }
 // ---------- rota ----------
-function asof() { const d = S.imports.length ? S.imports[S.imports.length - 1].date : null; $('#asof').textContent = d ? 'Última consulta: ' + dt(d) : 'Sem dados'; }
+function asof() { const d = S.imports.length ? S.imports[S.imports.length - 1].date : null; $('#asof').textContent = (d ? 'Última consulta: ' + dt(d) : 'Sem dados') + (EXP ? ' · exportado em ' + dt(window.__EXPORT.em) : ''); }
 function route() {
   clearTimeout(bindFilters.t);
   const h = (location.hash || '#painel').slice(1);
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
-  ({ painel, protestos, filiais, importar }[h] || painel)(); window.scrollTo(0, 0);
+  ({ painel, protestos, importar }[EXP && h === 'importar' ? 'painel' : h] || painel)(); window.scrollTo(0, 0);
 }
-$('#export').onclick = async () => {
-  const v = (location.hash || '#painel').slice(1);
-  const grab = async u => { try { return await (await fetch(u)).text(); } catch (e) { return ''; } };
-  let css = await grab('style.css');
-  if (!css) css = [...document.styleSheets].map(x => { try { return [...x.cssRules].map(r => r.cssText).join('\n'); } catch (e) { return ''; } }).join('\n');
-  if (!css) return alert('Para exportar, abra o painel via http://localhost:8765 (python -m http.server 8765).');
+$('#histbtn').onclick = () => abrirHist('months');
+if (EXP) { document.body.classList.add('exp'); Object.assign(F, window.__EXPORT.F); }
+else $('#export').onclick = async () => { // gera um HTML único e funcional (filtros, histórico, mapa e cartórios), com os dados de agora
+  const grab = async u => { try { const r = await fetch(u); if (!r.ok) throw 0; return await r.text(); } catch (e) { return null; } };
+  const nomes = ['index.html', 'style.css', 'filiais.js', 'cidades.js', 'brasil.js', 'app.js'];
+  const src = Object.fromEntries(await Promise.all(nomes.map(async n => [n, await grab(n)])));
+  if (nomes.some(n => src[n] == null)) return alert('Para exportar, abra o painel por http://localhost:8765 (python -m http.server 8765).');
   let logo = 'assets/logo.png';
   try { const b = await (await fetch(logo)).blob(); logo = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); } catch (e) {}
-  const app = $('#app').cloneNode(true);
-  app.querySelectorAll('select').forEach(e => { const t = document.createElement('span'); t.textContent = e.options[e.selectedIndex]?.text || ''; e.replaceWith(t); });
-  app.querySelectorAll('input').forEach(e => { const t = document.createElement('span'); t.textContent = e.value; e.replaceWith(t); });
-  app.querySelectorAll('.actions, #drop, [data-clear]').forEach(e => e.remove());
-  app.querySelectorAll('button').forEach(e => e.replaceWith(Object.assign(document.createElement('div'), { className: e.className.replace('btn', ''), innerHTML: e.innerHTML })));
-  const d = S.imports.length ? dt(S.imports[S.imports.length - 1].date) : '';
-  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Protestos por filial${d ? ' - consulta ' + d : ''}</title>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet"><style>${css}</style></head><body>
-<header class="top"><div class="top-in"><img class="logo" src="${logo}" alt="JBS | Seara"><div class="brand">Protestos</div><div class="asof">Consulta de ${d} · exportado em ${dt(today())}</div></div></header><main>${app.innerHTML}</main></body></html>`;
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = `protestos-${v}-${today()}.html`; a.click();
+  const safe = t => t.replace(/<\/script/gi, '<\\/script');
+  const dados = JSON.stringify({ S, F, em: today() }).replace(/</g, '\\u003c');
+  const html = src['index.html']
+    .replace('<link rel="stylesheet" href="style.css">', () => '<style>' + src['style.css'] + '</style>')
+    .replace('src="assets/logo.png"', () => 'src="' + logo + '"')
+    .replace(/<script src="(parser|seed)\.js"><\/script>\n?/g, '')
+    .replace(/<script src="([a-z]+)\.js"><\/script>/g, (m, n) => (n === 'app' ? '<script>window.__EXPORT=' + dados + '</script>' : '') + '<script>' + safe(src[n + '.js']) + '</script>')
+    .replace('<title>Protestos por filial</title>', () => '<title>Protestos por filial - consulta ' + dt(S.imports.length ? S.imports[S.imports.length - 1].date : '') + '</title>');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = `protestos-${today()}.html`; a.click();
 };
 addEventListener('hashchange', route); asof(); route();
 })();

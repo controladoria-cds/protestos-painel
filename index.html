@@ -13,12 +13,14 @@
   <div class="top-in">
     <img class="logo" src="assets/logo.png" alt="JBS | Seara"><div class="brand">Protestos</div>
     <nav id="nav" aria-label="Seções">
-      <a href="#painel">Painel</a><a href="#protestos">Protestos</a><a href="#filiais">Filiais</a><a href="#importar">Importar</a>
+      <a href="#painel">Painel</a><a href="#protestos">Protestos</a><a href="#importar">Importar</a>
     </nav>
-    <div class="asof" id="asof"></div><button class="btn sm pri" id="export" title="Baixa a tela atual como arquivo HTML">Exportar HTML</button>
+    <div class="asof" id="asof"></div><button class="btn sm" id="histbtn" title="Últimos 5 meses e 5 semanas por filial">Histórico</button><button class="btn sm pri" id="export" title="Baixa a tela atual como arquivo HTML">Exportar HTML</button>
   </div>
 </header>
 <main id="app"></main>
+<dialog id="hist"></dialog>
+<div id="tip" role="tooltip" hidden></div>
 <script src="parser.js"></script>
 <script src="filiais.js"></script>
 <script src="cidades.js"></script>

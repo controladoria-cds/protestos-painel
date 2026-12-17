@@ -5,3 +5,4 @@
 - Filial = "Código - Nome" via `filiais.js` (`python build-filiais.py <xlsx>`). Negócio: JBS, Seara, Demais (SWIFT+Outras+sem cadastro).
 - Parser lê o PDF de pesquisaprotesto.com.br; PDF não traz data do protesto: idade = desde 1ª importação.
 - Tema bege claro + azul; regras UI globais em ~/.claude/rules/ui-regras.md. Não adicionar libs de gráfico.
+- Histórico em `S.hist`: retrato por semana (5) e por mês (5, último do mês), gravado a cada importação. Exportar HTML embute app+dados (`window.__EXPORT`), somente leitura; precisa de http://localhost.
