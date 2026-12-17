@@ -8,6 +8,7 @@
     let uf = '', state = 'head', buf = [], left = 0, city = '', cart = '', cons = null, expected = 0;
     for (const raw of lines) {
       const l = raw.replace(/\s+/g, ' ').replace(/ ?(SEDE (OPERACIONAL|POL[IÍ]TICA)|RUA L[IÍ]BERO BADAR[OÓ]).*$/i, '').trim(); // rodapé repetido do PDF
+      if (/^(SRTVS|Lote 05|Asa Sul|CEP:|Conjunto 1901|Centro [—–] S[aã]o Paulo|Tel\.: \(11\) 3112)/i.test(l)) continue;
       if (!l) continue;
       let m;
       if ((m = l.match(/Data e hora da consulta (\d\d)\/(\d\d)\/(\d{4})/))) { cons = `${m[3]}-${m[2]}-${m[1]}`; continue; }

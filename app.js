@@ -77,18 +77,37 @@ function listRows(arr, key, cls = '') {
 }
 
 // ---------- Painel ----------
+let sel = ''; // filial aberta no gráfico
+function cartorios(l) {
+  const m = {};
+  l.forEach(i => { const k = i.cartorio + '|' + i.cidade + '|' + i.uf; const o = m[k] ||= { c: i.cartorio, loc: `${i.cidade}/${i.uf}`, qtd: 0, valor: 0 }; o.qtd++; o.valor += i.valor; });
+  return `<div class="cart"><div class="cart-h">Onde estão os protestos desta filial</div>${Object.values(m).sort((a, b) => b.valor - a.valor).map(o => `<div class="cart-r"><div><div>${esc(o.c)}</div><div class="muted">${esc(o.loc)}</div></div><div class="num">${o.qtd} ${o.qtd > 1 ? 'protestos' : 'protesto'}</div><div class="num">${brl(o.valor)}</div></div>`).join('')}</div>`;
+}
+// Localiza a filial pelo nome (cidade dentro do nome); se não achar, usa a cidade do cartório, depois a capital do estado.
+const norm = t => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const CKEYS = Object.keys(window.CIDADES || {}).sort((a, b) => b.length - a.length);
+function ponto(i) {
+  const n = ' ' + norm((info(i.cnpj) || {}).nome) + ' ';
+  let k = CKEYS.find(c => n.includes(' ' + c + ' '));
+  if (!k && window.CIDADES[norm(i.cidade)]) k = norm(i.cidade);
+  return k ? { k, p: window.CIDADES[k] } : { k: i.uf, p: (window.UFCAP || {})[i.uf] };
+}
+function mapa(l) {
+  const B = window.BRASIL; if (!B) return '';
+  const g = {};
+  l.forEach(i => { const o = ponto(i); if (!o.p) return; const x = (o.p[1] - B.lon0) * B.c * B.k, y = (B.lat1 - o.p[0]) * B.k; const d = g[o.k] ||= { x, y, k: o.k, qtd: 0, valor: 0 }; d.qtd++; d.valor += i.valor; });
+  const pts = Object.values(g).sort((a, b) => b.valor - a.valor), mx = Math.max(1, ...pts.map(p => p.valor));
+  return `<svg class="map" viewBox="0 0 ${B.w} ${B.h}" role="img" aria-label="Mapa do Brasil com ${pts.length} locais com protesto"><path d="${B.path}" class="land"/>${pts.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(6 + Math.sqrt(p.valor / mx) * 18).toFixed(1)}" class="dot"><title>${esc(p.k)}: ${p.qtd} protesto${p.qtd > 1 ? 's' : ''}, ${brl0(p.valor)}</title></circle>`).join('')}</svg>`;
+}
 function painel() {
   const all = pool(), l = byStatus(all), top = porFilial(l);
   const total = sum(l), cons = S.imports.length ? S.imports[S.imports.length - 1].date : null;
   const share3 = total ? sum(top.slice(0, 3), t => t.valor) / total : 0;
-  const nTrat = all.filter(i => i.status === 'tratativa').length, nBx = all.filter(i => i.status === 'baixado').length;
-  const pTrat = all.length ? nTrat / all.length * 100 : 0, pBx = all.length ? nBx / all.length * 100 : 0;
-  const maxD = Math.max(0, ...l.filter(aberto).map(dias));
   const head = !l.length ? 'Nenhum protesto com esses filtros'
     : `${mi(total)} em ${l.length} protesto${l.length > 1 ? 's' : ''}${top.length > 3 ? `; 3 filiais concentram ${Math.round(share3 * 100)}% do valor` : ''}`;
   const t10 = top.slice(0, 10), rest = top.slice(10);
-  const chart = t10.map(t => `<button class="r" data-filial="${t.cnpj}" title="Filtrar esta filial"><div class="nm">${esc(filialNome(t.cnpj))}<small>${t.cnpj}</small></div><div class="bar"><i class="${t10.indexOf(t) < 3 ? '' : 'mid'}" style="width:${t.valor / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(t.valor)}</div><div class="q num">${t.qtd}</div></button>`).join('')
-    + (rest.length ? `<div class="r static"><div class="nm muted">Outras ${rest.length} filiais</div><div class="bar"><i class="neu" style="width:${sum(rest, t => t.valor) / t10[0].valor * 100}%"></i></div><div class="val num">${brl0(sum(rest, t => t.valor))}</div><div class="q num">${sum(rest, t => t.qtd)}</div></div>` : '');
+  const chart = t10.map(t => `<button class="r${sel === t.cnpj ? ' open' : ''}" data-filial="${t.cnpj}" aria-expanded="${sel === t.cnpj}" title="Ver cartórios"><div class="nm">${esc(filialNome(t.cnpj))}<small>${t.cnpj}</small></div><div class="bar"><i class="${t10.indexOf(t) < 3 ? '' : 'mid'}" style="width:${t.valor / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(t.valor)}</div><div class="q num">${t.qtd}</div></button>${sel === t.cnpj ? cartorios(l.filter(i => i.cnpj === t.cnpj)) : ''}`).join('')
+    + (rest.length ? `<div class="r static"><div class="nm muted">Outras ${rest.length} filiais</div><div class="bar"><i class="neu" style="width:${sum(rest, t => t.valor) / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(sum(rest, t => t.valor))}</div><div class="q num">${sum(rest, t => t.qtd)}</div></div>` : '');
   const fx = faixas(l, FAIXAS, i => i.valor), id = faixas(l.filter(aberto), IDADES, dias);
   id[3].cls = 'warn';
   const ufs = Object.values(l.reduce((m, i) => { (m[i.uf] ||= { t: i.uf, qtd: 0, valor: 0 }); m[i.uf].qtd++; m[i.uf].valor += i.valor; return m; }, {})).sort((a, b) => b.valor - a.valor).slice(0, 7);
@@ -102,23 +121,20 @@ function painel() {
       <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div><div class="n">custas de cancelamento: ${brl0(sum(l, i => i.custas))}</div></div>
       <div class="card kpi"><div class="l">Protestos</div><div class="v">${l.length}</div><div class="n">ticket médio ${l.length ? brl0(total / l.length) : '—'}</div></div>
       <div class="card kpi"><div class="l">Filiais afetadas</div><div class="v">${top.length}</div><div class="n">de ${new Set(S.items.map(i => i.cnpj)).size} com registro</div></div>
-      <div class="card kpi"><div class="l">Tratados até agora</div><div class="v">${Math.round(pTrat + pBx)}%</div>
-        <div class="prog" role="img" aria-label="${nTrat} em tratativa, ${nBx} baixados de ${all.length}"><i class="a" style="width:${pBx}%"></i><i class="b" style="width:${pTrat}%"></i></div>
-        <div class="n">${nBx} baixados · ${nTrat} em tratativa · ${all.length - nBx - nTrat} pendentes${maxD ? ` · mais antigo: ${maxD} d` : ''}</div></div>
     </section>
     <section class="grid">
-      <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique para filtrar. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
-      <div class="card"><h2>Quantos protestos em cada faixa de valor</h2><div class="muted" style="font-size:12px">Quantidade de protestos e valor somado.</div><div class="rows">${listRows(fx, 'qtd')}</div>
-        <div class="rows" style="margin-top:24px"><h2>Valor por faixa</h2>${listRows(fx, 'valor')}</div></div>
+      <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique numa filial para ver em qual cartório está. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
+      <div class="card"><h2>Onde estão os protestos</h2><div class="muted" style="font-size:12px">Cada ponto é uma filial localizada pelo nome. Maior ponto, maior valor.</div>${mapa(l)}</div>
     </section>
-    <section class="grid2">
+    <section class="grid3">
+      <div class="card"><h2>Quantos protestos em cada faixa de valor</h2><div class="muted" style="font-size:12px">Quantidade e valor somado.</div><div class="rows">${listRows(fx, 'qtd')}</div></div>
       <div class="card"><h2>Tempo pendente dos protestos em aberto</h2><div class="rows">${listRows(id, 'qtd')}</div></div>
       <div class="card"><h2>Estados com maior valor</h2><div class="rows">${listRows(ufs, 'valor')}</div></div>
     </section>
     <section style="margin-top:32px"><h2>Maiores protestos</h2>${tabela(maiores, true)}
       <div class="actions"><a class="btn" href="#protestos" style="display:inline-flex;align-items:center;text-decoration:none">Ver todos os ${l.length}</a></div></section>`;
   bindFilters(painel);
-  document.querySelectorAll('[data-filial]').forEach(b => b.onclick = () => { F.filial = b.dataset.filial; painel(); });
+  document.querySelectorAll('[data-filial]').forEach(b => b.onclick = () => { sel = sel === b.dataset.filial ? '' : b.dataset.filial; painel(); });
   bindRows(painel);
 }
 
@@ -127,10 +143,10 @@ const COLS = [['filial', 'Filial'], ['uf', 'UF'], ['cidade', 'Cidade'], ['valor'
 const val = (i, k) => k === 'filial' ? filialNome(i.cnpj) : k === 'dias' ? dias(i) : i[k];
 function tabela(l, compact) {
   if (!l.length) return '<div class="tw"><div class="empty">Nenhum protesto com esses filtros.</div></div>';
-  const cols = compact ? COLS.filter(c => c[0] !== 'obs') : COLS;
-  return `<div class="tw"><table><thead><tr>${cols.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map(i => `<tr>
+  const cols = compact ? COLS.filter(c => c[0] !== 'obs' && c[0] !== 'custas') : COLS;
+  return `<div class="tw"><table><thead><tr>${compact ? '<th class="r-">#</th>' : ''}${cols.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map((i, n) => `<tr>${compact ? `<td class="r- num">${n + 1}</td>` : ''}
     <td title="${i.cnpj}">${esc(filialNome(i.cnpj))}</td><td>${i.uf}</td><td title="${esc(i.cartorio)}">${esc(i.cidade)}</td>
-    <td class="r- num">${brl(i.valor)}</td><td class="r- num">${i.custas ? brl(i.custas) : '—'}</td>
+    <td class="r- num">${brl(i.valor)}</td>${compact ? '' : `<td class="r- num">${i.custas ? brl(i.custas) : '—'}</td>`}
     <td class="r- num ${aberto(i) && dias(i) > 90 ? 'age-hot' : ''}">${dias(i)}</td>
     <td>${compact ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : `<select data-st="${esc(i.id)}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === i.status ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
     ${compact ? '' : `<td><input class="obs" data-obs="${esc(i.id)}" value="${esc(i.obs)}" placeholder="Anotar tratativa"></td>`}</tr>`).join('')}</tbody></table></div>`;
