@@ -169,15 +169,12 @@ function filiais() {
 // ---------- Importar ----------
 let pending = [], msg = '';
 function importar() {
-  const prev = pending.length ? `<div class="msg">${pending.map(p => `<div><b>${esc(p.name)}</b>: ${p.r.items.length} protestos, ${brl(sum(p.r.items))}, consulta de ${dt(p.r.consulta)}${p.r.ok ? '' : ` <span style="color:var(--red)">(esperado ${p.r.expected}, lido ${p.r.items.length}: confira)</span>`}</div>`).join('')}
-    <label class="chk"><input type="checkbox" id="baixa" checked> Marcar como baixado o que sumiu das filiais cuja raiz de CNPJ veio no arquivo</label>
-    <div class="actions"><button class="btn pri" id="ok">Confirmar importação</button><button class="btn" id="no">Descartar</button></div></div>` : '';
   const hist = S.imports.map(x => `<div class="muted">${dt(x.date)} · ${esc(x.file)} · ${x.count} protestos</div>`).reverse().join('');
-  $('#app').innerHTML = `<h1>Importar</h1><p class="sub">Protestos entram pelo PDF da consulta. Reimportar atualiza sem perder situação nem anotações.</p>
+  $('#app').innerHTML = `<h1>Importar</h1><p class="sub">Protestos entram pelo PDF da consulta. Ao escolher o arquivo, a importação já acontece. Reimportar atualiza sem perder situação nem anotações. O que sumiu da consulta vira baixado.</p>
     <div class="imp one">
       <div class="card"><h2>PDF de consulta de títulos</h2>
         <div class="drop" id="drop"><p>Solte um ou mais PDFs aqui</p><input type="file" id="pdf" accept="application/pdf" multiple></div>
-        ${prev}${msg ? `<div class="msg ${/^Erro/.test(msg) ? 'err' : ''}">${esc(msg)}</div>` : ''}</div>
+        ${msg ? `<div class="msg ${/^Erro/.test(msg) ? 'err' : ''}">${esc(msg)}</div>` : ''}</div>
     </div>
     <div class="card" style="margin-top:16px"><h2>Histórico</h2><div class="rows" style="gap:8px">${hist || '<span class="muted">Nada importado.</span>'}</div>
       <div class="actions"><button class="btn sm" id="wipe">Apagar todos os dados deste navegador</button></div></div>`;
@@ -185,7 +182,6 @@ function importar() {
   dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over');
   dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); lerPdfs(e.dataTransfer.files); };
   $('#pdf').onchange = e => lerPdfs(e.target.files);
-  if ($('#ok')) { $('#ok').onclick = () => confirmar($('#baixa').checked); $('#no').onclick = () => { pending = []; msg = ''; importar(); }; }
   $('#wipe').onclick = () => { if (confirm('Apagar protestos, nomes e histórico deste navegador? Não dá para desfazer.')) { localStorage.removeItem(KEY); S = { items: [], imports: [] }; pending = []; msg = 'Dados apagados.'; importar(); asof(); } };
 }
 const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Sem acesso a ' + src)); document.head.appendChild(s); });
@@ -205,12 +201,14 @@ async function lerPdfs(files) {
       if (!r.items.length) throw new Error(`Erro: nenhum protesto encontrado em ${f.name}. Esse PDF é da consulta de títulos?`);
       pending.push({ name: f.name, r });
     }
-    msg = '';
+    confirmar(true);
+    return;
   } catch (e) { pending = []; msg = /^Erro/.test(e.message) ? e.message : 'Erro ao ler o PDF: ' + e.message; }
   importar();
 }
 function confirmar(baixa) {
   let novos = 0, atual = 0, bx = 0;
+  const aviso = pending.some(p => !p.r.ok) ? ' Atenção: a contagem de um PDF não bate com o total informado nele, confira.' : '';
   for (const { name, r } of pending) {
     const date = r.consulta || today(), ids = new Set(), roots = new Set();
     for (const it of r.items) {
@@ -222,7 +220,7 @@ function confirmar(baixa) {
     if (baixa) S.items.forEach(x => { if (roots.has(x.root) && !ids.has(x.id) && aberto(x)) { x.status = 'baixado'; x.baixadoEm = date; x.obs = (x.obs ? x.obs + ' · ' : '') + 'Sumiu da consulta de ' + dt(date); bx++; } });
     S.imports.push({ date, file: name, count: r.items.length });
   }
-  save(); pending = []; msg = `Importado: ${novos} novos, ${atual} já conhecidos, ${bx} baixados.`; importar(); asof();
+  save(); pending = []; msg = `Importado: ${novos} novos, ${atual} já conhecidos, ${bx} baixados.${aviso}`; importar(); asof();
 }
 // ---------- rota ----------
 function asof() { const d = S.imports.length ? S.imports[S.imports.length - 1].date : null; $('#asof').textContent = d ? 'Última consulta: ' + dt(d) : 'Sem dados'; }
