@@ -4,3 +4,4 @@
 - `filiais.js` cadastro CNPJ -> código, nome, negócio, regional; gerado por `build-filiais.py <xlsx>`
 - `assets/logo.png` logo JBS | Seara; `_ref/` texto dos 2 PDFs de exemplo
 - `cidades.js` coordenadas cidade -> mapa (fallback: capital do estado); `brasil.js` contorno, gerado por `build-mapa.py`
+- `teste-historico.js` valida rodízio do histórico (`node teste-historico.js`)

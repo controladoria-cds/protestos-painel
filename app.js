@@ -16,6 +16,7 @@ function load() {
   if (EXP) s = window.__EXPORT.S;
   else try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
   if (!s || !s.items) { const seed = window.SEED || { items: [], imports: [] }; s = { items: seed.items, imports: seed.imports }; }
+  Object.entries((s.hist || {}).months || {}).forEach(([k, m]) => { if (m.f) s.hist.months[k] = { weeks: { [monday(m.date)]: { date: m.date, f: m.f } } }; }); // formato antigo: mês = retrato único
   if (!s.hist) { // migra dados antigos: um retrato com o que está em aberto na última importação
     s.hist = { weeks: {}, months: {} };
     const d = s.imports.length ? s.imports[s.imports.length - 1].date : null;
@@ -30,13 +31,20 @@ function monday(iso) { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate()
 function snapshot(h, date, roots, items) {
   const rows = {};
   items.filter(i => i.status !== 'baixado' && roots.has(i.root || i.cnpj.slice(0, 10))).forEach(i => { const r = rows[i.cnpj] ||= [0, 0]; r[0] += i.valor; r[1]++; });
-  [['weeks', monday(date), 5], ['months', date.slice(0, 7), 5]].forEach(([k, key, keep]) => {
-    const st = h[k]; let sn = st[key];
-    if (!sn) { const prev = Object.keys(st).filter(x => x < key).sort().pop(); sn = st[key] = { date, f: prev ? JSON.parse(JSON.stringify(st[prev].f)) : {} }; } // sem retrato do período: parte do anterior
-    Object.keys(sn.f).forEach(c => { if (roots.has(c.slice(0, 10))) delete sn.f[c]; });
-    Object.assign(sn.f, rows); if (date > sn.date) sn.date = date;
-    Object.keys(st).sort().slice(0, -keep).forEach(x => delete st[x]);
-  });
+  const key = monday(date), st = h.weeks; let sn = st[key];
+  if (!sn) { const prev = Object.keys(st).filter(x => x < key).sort().pop(); sn = st[key] = { date, f: prev ? JSON.parse(JSON.stringify(st[prev].f)) : {} }; } // semana nova parte da anterior (raiz não importada fica como estava)
+  Object.keys(sn.f).forEach(c => { if (roots.has(c.slice(0, 10))) delete sn.f[c]; });
+  Object.assign(sn.f, rows); if (date > sn.date) sn.date = date;
+  Object.keys(st).sort().slice(0, -5).forEach(x => delete st[x]); // rodízio: guarda só as 5 últimas semanas
+  const m = h.months[date.slice(0, 7)] ||= { weeks: {} };
+  m.weeks[key] = JSON.parse(JSON.stringify(sn));
+  Object.keys(h.months).sort().slice(0, -5).forEach(x => delete h.months[x]); // rodízio: guarda só os 5 últimos meses
+}
+// Valor do mês = média das consultas semanais daquele mês.
+function monthF(m) {
+  const ws = Object.values(m.weeks), n = ws.length || 1, f = {};
+  ws.forEach(w => Object.entries(w.f).forEach(([c, v]) => { const r = f[c] ||= [0, 0]; r[0] += v[0] / n; r[1] += v[1] / n; }));
+  return { f, date: ws.map(w => w.date).sort().pop() };
 }
 const fmtCnpj = d => d.replace(/\D/g, '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, '$1.$2.$3/$4-$5');
 const info = c => (window.FILIAIS || {})[c.replace(/\D/g, '')];
@@ -144,8 +152,8 @@ function tip(e, show) {
 const hflt = c => (!F.negocio || negocio({ cnpj: c }) === F.negocio) && (!F.regional || regional({ cnpj: c }) === F.regional);
 function histSeries(kind) {
   const st = S.hist[kind];
-  return Object.keys(st).sort().slice(-5).map(k => { const f = st[k].f, cs = Object.keys(f).filter(hflt);
-    return { key: k, date: st[k].date, f, cs, valor: cs.reduce((x, c) => x + f[c][0], 0), qtd: cs.reduce((x, c) => x + f[c][1], 0) }; });
+  return Object.keys(st).sort().slice(-5).map(k => { const x = kind === 'months' ? monthF(st[k]) : st[k], f = x.f, cs = Object.keys(f).filter(hflt);
+    return { key: k, date: x.date, f, cs, valor: cs.reduce((x, c) => x + f[c][0], 0), qtd: cs.reduce((x, c) => x + f[c][1], 0) }; });
 }
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const plabel = (kind, p) => kind === 'weeks' ? dt(p.date).slice(0, 5) : MES[+p.key.slice(5) - 1] + '/' + p.key.slice(2, 4) + (p.key === today().slice(0, 7) ? ' (parcial)' : '');
@@ -154,11 +162,16 @@ function semanasTitulo(wk) {
   const d = wk[wk.length - 1].valor - wk[wk.length - 2].valor;
   return d === 0 ? 'Valor igual ao da semana anterior' : `Valor ${d > 0 ? 'subiu' : 'caiu'} ${mi(Math.abs(d))} desde ${dt(wk[wk.length - 2].date)}`;
 }
-function semanasChart(wk) {
+function semanasChart(wk, kind = 'weeks') {
   if (!wk.length) return '<div class="empty">Importe um PDF para começar o histórico.</div>';
   const mx = Math.max(1, ...wk.map(p => p.valor)), W = 520, H = 200, bw = 56, gap = (W - 5 * bw) / 6;
-  return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por semana">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 140), x = gap + n * (bw + gap), last = n === wk.length - 1;
-    return `<rect x="${x}" y="${164 - h}" width="${bw}" height="${h}" rx="4" class="${last ? 'wk-now' : 'wk-old'}"/><text x="${x + bw / 2}" y="${158 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="186" text-anchor="middle" class="wk-l">${dt(p.date).slice(0, 5)}</text>`; }).join('')}</svg>`;
+  return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por ${kind === 'weeks' ? 'semana' : 'mês'}">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 140), x = gap + n * (bw + gap), last = n === wk.length - 1;
+    return `<rect x="${x}" y="${164 - h}" width="${bw}" height="${h}" rx="4" class="${last ? 'wk-now' : 'wk-old'}"/><text x="${x + bw / 2}" y="${158 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="186" text-anchor="middle" class="wk-l">${kind === 'weeks' ? dt(p.date).slice(0, 5) : plabel(kind, p).replace(' (parcial)', '*')}</text>`; }).join('')}</svg>`;
+}
+function mesesTitulo(ms) {
+  if (ms.length < 2) return ms.length ? 'Primeiro mês registrado: ' + mi(ms[0].valor) : 'Sem meses registrados';
+  const a = ms[ms.length - 2], b = ms[ms.length - 1], d = b.valor - a.valor;
+  return d === 0 ? 'Média igual à do mês anterior' : `Média de ${plabel('months', b).replace(' (parcial)', '')} ${d > 0 ? 'subiu' : 'caiu'} ${mi(Math.abs(d))} sobre ${plabel('months', a)}`;
 }
 function histTabela(kind) {
   const P = histSeries(kind);
@@ -174,7 +187,7 @@ function abrirHist(kind = 'months') {
   const d = $('#hist');
   d.innerHTML = `<div class="dlg-h"><h2>${kind === 'months' ? 'Últimos 5 meses, consolidado' : 'Últimas 5 semanas por filial'}</h2><button class="btn sm" data-x>Fechar</button></div>
     <div class="tabs"><button class="${kind === 'months' ? 'on' : ''}" data-k="months">Meses</button><button class="${kind === 'weeks' ? 'on' : ''}" data-k="weeks">Semanas</button></div>
-    <p class="muted" style="font-size:12px;margin:8px 0">${kind === 'months' ? 'Cada mês mostra a última consulta dele. O mês corrente aparece como parcial.' : 'Valor em aberto de cada filial em cada consulta semanal.'} Respeita Negócio e Regional.</p>${histTabela(kind)}`;
+    <p class="muted" style="font-size:12px;margin:8px 0">${kind === 'months' ? 'Cada mês mostra a média das consultas dele. O mês corrente aparece como parcial.' : 'Valor em aberto de cada filial em cada consulta semanal.'} Respeita Negócio e Regional.</p>${histTabela(kind)}`;
   d.querySelector('[data-x]').onclick = () => d.close();
   d.querySelectorAll('[data-k]').forEach(b => b.onclick = () => abrirHist(b.dataset.k));
   if (!d.open) d.showModal();
@@ -189,7 +202,7 @@ function painel() {
   id[3].cls = 'warn';
   const ufs = Object.values(l.reduce((m, i) => { (m[i.uf] ||= { t: i.uf, qtd: 0, valor: 0 }); m[i.uf].qtd++; m[i.uf].valor += i.valor; return m; }, {})).sort((a, b) => b.valor - a.valor).slice(0, 7);
   const maiores = [...l].sort((a, b) => b.valor - a.valor).slice(0, 8);
-  const wk = histSeries('weeks'), dv = wk.length > 1 ? wk[wk.length - 1].valor - wk[wk.length - 2].valor : 0;
+  const ms = histSeries('months'), wk = histSeries('weeks'), dv = wk.length > 1 ? wk[wk.length - 1].valor - wk[wk.length - 2].valor : 0;
 
   $('#app').innerHTML = `
     ${filtersHTML()}
@@ -201,7 +214,8 @@ function painel() {
     </section>
     <section class="grid">
       <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique numa filial para ver em qual cartório está. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
-      <div class="card"><h2>Onde estão os protestos</h2><div class="muted" style="font-size:12px">Cada ponto é uma filial localizada pelo nome. Maior ponto, maior valor.</div>${mapa(l)}</div>
+      <div class="col"><div class="card"><h2>Onde estão os protestos</h2><div class="muted" style="font-size:12px">Cada ponto é uma filial localizada pelo nome. Maior ponto, maior valor.</div>${mapa(l)}</div>
+      <div class="card"><h2>${mesesTitulo(ms)}</h2><div class="muted" style="font-size:12px">Média das consultas de cada mês; * mês em andamento. Respeita Negócio e Regional.</div>${semanasChart(ms, 'months')}</div></div>
     </section>
     <section class="grid2">
       <div class="card"><h2>${semanasTitulo(wk)}</h2><div class="muted" style="font-size:12px">Total em aberto em cada consulta semanal. Respeita Negócio e Regional.</div>${semanasChart(wk)}</div>
@@ -219,25 +233,17 @@ function painel() {
 }
 
 // ---------- tabela ----------
-const COLS = [['filial', 'Filial'], ['uf', 'UF'], ['cidade', 'Cidade'], ['valor', 'Valor', 1], ['custas', 'Custas', 1], ['dias', 'Dias', 1], ['status', 'Situação'], ['obs', 'Observação']];
+const COLS = [['filial', 'Filial'], ['uf', 'UF'], ['cidade', 'Cidade'], ['valor', 'Valor', 1], ['custas', 'Custas', 1], ['dias', 'Dias', 1]];
 const val = (i, k) => k === 'filial' ? filialNome(i.cnpj) : k === 'dias' ? dias(i) : i[k];
 function tabela(l, compact) {
   if (!l.length) return '<div class="tw"><div class="empty">Nenhum protesto com esses filtros.</div></div>';
-  const cols = compact ? COLS.filter(c => c[0] !== 'obs' && c[0] !== 'custas') : COLS;
-  return `<div class="tw"><table><thead><tr>${compact ? '<th class="r-">#</th>' : ''}${cols.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map((i, n) => `<tr>${compact ? `<td class="r- num">${n + 1}</td>` : ''}
+  const cols = compact ? COLS.filter(c => c[0] !== 'custas') : COLS;
+  return `<div class="tw"><table><thead><tr><th class="r-">#</th>${cols.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map((i, n) => `<tr><td class="r- num">${n + 1}</td>
     <td title="${i.cnpj}">${esc(filialNome(i.cnpj))}</td><td>${i.uf}</td><td title="${esc(i.cartorio)}">${esc(i.cidade)}</td>
     <td class="r- num">${brl(i.valor)}</td>${compact ? '' : `<td class="r- num">${i.custas ? brl(i.custas) : '—'}</td>`}
-    <td class="r- num ${aberto(i) && dias(i) > 90 ? 'age-hot' : ''}">${dias(i)}</td>
-    <td>${compact ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : EXP ? `<span class="${i.status === 'baixado' ? 'st-baixado' : ''}">${STATUS[i.status]}</span>` : `<select data-st="${esc(i.id)}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}"${k === i.status ? ' selected' : ''}>${v}</option>`).join('')}</select>`}</td>
-    ${compact ? '' : `<td>${EXP ? esc(i.obs) : `<input class="obs" data-obs="${esc(i.id)}" value="${esc(i.obs)}" placeholder="Anotar tratativa">`}</td>`}</tr>`).join('')}</tbody></table></div>`;
+    <td class="r- num ${aberto(i) && dias(i) > 90 ? 'age-hot' : ''}">${dias(i)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function bindRows(rerender) {
-  document.querySelectorAll('[data-st]').forEach(s => s.onchange = () => {
-    const i = S.items.find(x => x.id === s.dataset.st); i.status = s.value;
-    i.tratativaEm = s.value === 'tratativa' ? (i.tratativaEm || today()) : i.tratativaEm;
-    i.baixadoEm = s.value === 'baixado' ? today() : null; save(); rerender();
-  });
-  document.querySelectorAll('[data-obs]').forEach(s => s.onchange = () => { S.items.find(x => x.id === s.dataset.obs).obs = s.value; save(); });
   document.querySelectorAll('th[data-sort]').forEach(h => { if (h.tabIndex < 0) return; const go = () => { const k = h.dataset.sort; sort = { k, dir: sort.k === k ? -sort.dir : (k === 'valor' || k === 'dias' ? -1 : 1) }; rerender(); }; h.onclick = go; h.onkeydown = e => e.key === 'Enter' && go(); });
 }
 function protestos() {
@@ -246,8 +252,8 @@ function protestos() {
     ${filtersHTML()}${tabela(l)}<div class="actions"><button class="btn" id="csv">Exportar CSV</button></div>`;
   bindFilters(protestos); bindRows(protestos);
   $('#csv').onclick = () => {
-    const h = ['Filial', 'CNPJ', 'UF', 'Cidade', 'Cartório', 'Valor', 'Custas', 'Dias', 'Situação', 'Observação'];
-    const rows = l.map(i => [filialNome(i.cnpj), i.cnpj, i.uf, i.cidade, i.cartorio, i.valor.toFixed(2).replace('.', ','), i.custas.toFixed(2).replace('.', ','), dias(i), STATUS[i.status], i.obs]);
+    const h = ['#', 'Filial', 'CNPJ', 'UF', 'Cidade', 'Cartório', 'Valor', 'Custas', 'Dias'];
+    const rows = l.map((i, n) => [n + 1, filialNome(i.cnpj), i.cnpj, i.uf, i.cidade, i.cartorio, i.valor.toFixed(2).replace('.', ','), i.custas.toFixed(2).replace('.', ','), dias(i)]);
     const csv = [h, ...rows].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'protestos.csv'; a.click();
   };

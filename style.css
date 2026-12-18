@@ -131,3 +131,5 @@ dialog::backdrop{background:rgba(29,40,60,.35)}
 #tip li{display:flex;justify-content:space-between;gap:16px}
 .map .dot:focus-visible{outline:none;stroke:var(--blue-d);stroke-width:3}
 @media (max-width:960px){.kpis{grid-template-columns:1fr 1fr}}
+
+.col{display:flex;flex-direction:column;gap:16px}
