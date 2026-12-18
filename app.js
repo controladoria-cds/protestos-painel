@@ -157,6 +157,12 @@ function histSeries(kind) {
 }
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const plabel = (kind, p) => kind === 'weeks' ? dt(p.date).slice(0, 5) : MES[+p.key.slice(5) - 1] + '/' + p.key.slice(2, 4) + (p.key === today().slice(0, 7) ? ' (parcial)' : '');
+function semanasChart(wk) {
+  if (!wk.length) return '<div class="empty">Importe um PDF para começar o histórico.</div>';
+  const mx = Math.max(1, ...wk.map(p => p.valor)), W = 520, H = 220, bw = 56, gap = (W - 5 * bw) / 6;
+  return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por semana">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 150), x = gap + n * (bw + gap), last = n === wk.length - 1;
+    return `<rect x="${x}" y="${184 - h}" width="${bw}" height="${h}" rx="3" class="${last ? 'wk-now' : 'wk-old'}"><title>${dt(p.date)}: ${brl0(p.valor)}, ${p.qtd} protestos</title></rect><text x="${x + bw / 2}" y="${176 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="208" text-anchor="middle" class="wk-l">${dt(p.date).slice(0, 5)}</text>`; }).join('')}</svg>`;
+}
 function histTabela(kind) {
   const P = histSeries(kind);
   if (!P.length) return '<div class="empty">Ainda não há consultas importadas.</div>';
@@ -202,7 +208,7 @@ function painel() {
       <div class="card"><h2>Protestos Pendentes Mês a Mês</h2><div class="rows">${ms.length ? listRows(ms.map((p, n) => ({ t: plabel('months', p), valor: p.valor, qtd: Math.round(p.qtd), cls: n === ms.length - 1 ? '' : 'neu' })), 'valor') : '<div class="empty">Importe um PDF para começar o histórico.</div>'}</div></div></div>
     </section>
     <section class="grid2">
-      <div class="card"><h2>Protestos Pendentes dia a dia</h2><div class="rows">${wk.length ? listRows(wk.map((p, n) => ({ t: dt(p.date).slice(0, 5), valor: p.valor, qtd: p.qtd, cls: n === wk.length - 1 ? '' : 'neu' })), 'valor') : '<div class="empty">Importe um PDF para começar o histórico.</div>'}</div></div>
+      <div class="card"><h2>Protestos Pendentes dia a dia</h2>${semanasChart(wk)}</div>
       <div class="card"><h2>Valor protestado por estado</h2><div class="rows">${listRows(ufs, 'valor')}</div></div>
     </section>
     <section class="grid2">

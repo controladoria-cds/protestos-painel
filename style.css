@@ -129,3 +129,7 @@ dialog::backdrop{background:rgba(29,40,60,.35)}
 @media (max-width:960px){.kpis{grid-template-columns:1fr 1fr}}
 
 .col{display:flex;flex-direction:column;gap:16px}
+
+.wk{width:100%;height:auto;display:block;margin-top:16px}
+.wk-old{fill:var(--blue-300)}.wk-now{fill:var(--blue)}
+.wk-v{font:500 12px var(--sans);fill:var(--t1)}.wk-l{font:400 12px var(--sans);fill:var(--t2)}
