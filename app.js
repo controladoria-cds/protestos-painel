@@ -182,9 +182,6 @@ function abrirHist(kind = 'months') {
 function painel() {
   const all = pool(), l = byStatus(all), top = porFilial(l);
   const total = sum(l), cons = S.imports.length ? S.imports[S.imports.length - 1].date : null;
-  const share3 = total ? sum(top.slice(0, 3), t => t.valor) / total : 0;
-  const head = !l.length ? 'Nenhum protesto com esses filtros'
-    : `${mi(total)} em ${l.length} protesto${l.length > 1 ? 's' : ''}${top.length > 3 ? `; 3 filiais concentram ${Math.round(share3 * 100)}% do valor` : ''}`;
   const t10 = top.slice(0, 10), rest = top.slice(10);
   const chart = t10.map(t => `<button class="r${sel === t.cnpj ? ' open' : ''}" data-filial="${t.cnpj}" aria-expanded="${sel === t.cnpj}" title="Ver cartórios"><div class="nm">${esc(filialNome(t.cnpj))}<small>${t.cnpj}</small></div><div class="bar"><i class="${t10.indexOf(t) < 3 ? '' : 'mid'}" style="width:${t.valor / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(t.valor)}</div><div class="q num">${t.qtd}</div></button>${sel === t.cnpj ? cartorios(l.filter(i => i.cnpj === t.cnpj)) : ''}`).join('')
     + (rest.length ? `<div class="r static"><div class="nm muted">Outras ${rest.length} filiais</div><div class="bar"><i class="neu" style="width:${sum(rest, t => t.valor) / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(sum(rest, t => t.valor))}</div><div class="q num">${sum(rest, t => t.qtd)}</div></div>` : '');
@@ -195,13 +192,12 @@ function painel() {
   const wk = histSeries('weeks'), dv = wk.length > 1 ? wk[wk.length - 1].valor - wk[wk.length - 2].valor : 0;
 
   $('#app').innerHTML = `
-    <h1>${head}</h1>
     ${filtersHTML()}
     <section class="kpis">
-      <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div><div class="n">custas de cancelamento ${brl0(sum(l, i => i.custas))}</div></div>
-      <div class="card kpi"><div class="l">Protestos</div><div class="v">${l.length}</div><div class="n">ticket médio ${l.length ? brl0(total / l.length) : '—'}</div></div>
-      <div class="card kpi"><div class="l">Filiais com protesto</div><div class="v">${top.length}</div><div class="n">${top.length > 3 ? `3 concentram ${Math.round(share3 * 100)}% do valor` : 'todas entre as maiores'}</div></div>
-      <div class="card kpi"><div class="l">Variação na semana</div><div class="v">${wk.length > 1 ? (dv > 0 ? '+' : dv < 0 ? '−' : '') + brl0(Math.abs(dv)) : '—'}</div><div class="n">${wk.length > 1 ? 'contra a consulta de ' + dt(wk[wk.length - 2].date) : 'sem semana anterior para comparar'}</div></div>
+      <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div></div>
+      <div class="card kpi"><div class="l">Protestos</div><div class="v">${l.length}</div></div>
+      <div class="card kpi"><div class="l">Filiais com protesto</div><div class="v">${top.length}</div></div>
+      <div class="card kpi"><div class="l">Variação na semana</div><div class="v">${wk.length > 1 ? (dv > 0 ? '+' : dv < 0 ? '−' : '') + brl0(Math.abs(dv)) : '—'}</div></div>
     </section>
     <section class="grid">
       <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique numa filial para ver em qual cartório está. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
@@ -246,7 +242,7 @@ function bindRows(rerender) {
 }
 function protestos() {
   const l = byStatus(pool()).sort((a, b) => { const x = val(a, sort.k), y = val(b, sort.k); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
-  $('#app').innerHTML = `<h1>${l.length} protestos, ${brl0(sum(l))}</h1>
+  $('#app').innerHTML = `
     ${filtersHTML()}${tabela(l)}<div class="actions"><button class="btn" id="csv">Exportar CSV</button></div>`;
   bindFilters(protestos); bindRows(protestos);
   $('#csv').onclick = () => {
