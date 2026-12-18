@@ -157,22 +157,6 @@ function histSeries(kind) {
 }
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const plabel = (kind, p) => kind === 'weeks' ? dt(p.date).slice(0, 5) : MES[+p.key.slice(5) - 1] + '/' + p.key.slice(2, 4) + (p.key === today().slice(0, 7) ? ' (parcial)' : '');
-function semanasTitulo(wk) {
-  if (wk.length < 2) return wk.length ? 'Primeira semana registrada: ' + mi(wk[0].valor) : 'Sem semanas registradas';
-  const d = wk[wk.length - 1].valor - wk[wk.length - 2].valor;
-  return d === 0 ? 'Valor igual ao da semana anterior' : `Valor ${d > 0 ? 'subiu' : 'caiu'} ${mi(Math.abs(d))} desde ${dt(wk[wk.length - 2].date)}`;
-}
-function semanasChart(wk, kind = 'weeks') {
-  if (!wk.length) return '<div class="empty">Importe um PDF para começar o histórico.</div>';
-  const mx = Math.max(1, ...wk.map(p => p.valor)), W = 520, H = 200, bw = 56, gap = (W - 5 * bw) / 6;
-  return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por ${kind === 'weeks' ? 'semana' : 'mês'}">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 140), x = gap + n * (bw + gap), last = n === wk.length - 1;
-    return `<rect x="${x}" y="${164 - h}" width="${bw}" height="${h}" rx="4" class="${last ? 'wk-now' : 'wk-old'}"/><text x="${x + bw / 2}" y="${158 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="186" text-anchor="middle" class="wk-l">${kind === 'weeks' ? dt(p.date).slice(0, 5) : plabel(kind, p).replace(' (parcial)', '*')}</text>`; }).join('')}</svg>`;
-}
-function mesesTitulo(ms) {
-  if (ms.length < 2) return ms.length ? 'Primeiro mês registrado: ' + mi(ms[0].valor) : 'Sem meses registrados';
-  const a = ms[ms.length - 2], b = ms[ms.length - 1], d = b.valor - a.valor;
-  return d === 0 ? 'Média igual à do mês anterior' : `Média de ${plabel('months', b).replace(' (parcial)', '')} ${d > 0 ? 'subiu' : 'caiu'} ${mi(Math.abs(d))} sobre ${plabel('months', a)}`;
-}
 function histTabela(kind) {
   const P = histSeries(kind);
   if (!P.length) return '<div class="empty">Ainda não há consultas importadas.</div>';
@@ -196,7 +180,7 @@ function painel() {
   const all = pool(), l = byStatus(all), top = porFilial(l);
   const total = sum(l), cons = S.imports.length ? S.imports[S.imports.length - 1].date : null;
   const t10 = top.slice(0, 10), rest = top.slice(10);
-  const chart = t10.map(t => `<button class="r${sel === t.cnpj ? ' open' : ''}" data-filial="${t.cnpj}" aria-expanded="${sel === t.cnpj}" title="Ver cartórios"><div class="nm">${esc(filialNome(t.cnpj))}<small>${t.cnpj}</small></div><div class="bar"><i class="${t10.indexOf(t) < 3 ? '' : 'mid'}" style="width:${t.valor / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(t.valor)}</div><div class="q num">${t.qtd}</div></button>${sel === t.cnpj ? cartorios(l.filter(i => i.cnpj === t.cnpj)) : ''}`).join('')
+  const chart = t10.map(t => `<button class="r${sel === t.cnpj ? ' open' : ''}" data-filial="${t.cnpj}" aria-expanded="${sel === t.cnpj}" title="Clique para ver o cartório"><div class="nm">${esc(filialNome(t.cnpj))}<small>${t.cnpj}</small></div><div class="bar"><i class="${t10.indexOf(t) < 3 ? '' : 'mid'}" style="width:${t.valor / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(t.valor)}</div><div class="q num">${t.qtd}</div></button>${sel === t.cnpj ? cartorios(l.filter(i => i.cnpj === t.cnpj)) : ''}`).join('')
     + (rest.length ? `<div class="r static"><div class="nm muted">Outras ${rest.length} filiais</div><div class="bar"><i class="neu" style="width:${sum(rest, t => t.valor) / (t10[0].valor || 1) * 100}%"></i></div><div class="val num">${brl0(sum(rest, t => t.valor))}</div><div class="q num">${sum(rest, t => t.qtd)}</div></div>` : '');
   const fx = faixas(l, FAIXAS, i => i.valor), id = faixas(l.filter(aberto), IDADES, dias);
   id[3].cls = 'warn';
@@ -213,19 +197,19 @@ function painel() {
       <div class="card kpi"><div class="l">Variação na semana</div><div class="v">${wk.length > 1 ? (dv > 0 ? '+' : dv < 0 ? '−' : '') + brl0(Math.abs(dv)) : '—'}</div></div>
     </section>
     <section class="grid">
-      <div class="card"><h2>Valor protestado por filial</h2><div class="muted" style="font-size:12px">Dez maiores. Clique numa filial para ver em qual cartório está. Coluna da direita: quantidade.</div><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
-      <div class="col"><div class="card"><h2>Onde estão os protestos</h2><div class="muted" style="font-size:12px">Cada ponto é uma filial localizada pelo nome. Maior ponto, maior valor.</div>${mapa(l)}</div>
-      <div class="card"><h2>${mesesTitulo(ms)}</h2><div class="muted" style="font-size:12px">Média das consultas de cada mês; * mês em andamento. Respeita Negócio e Regional.</div>${semanasChart(ms, 'months')}</div></div>
+      <div class="card"><h2>Filiais com maior valor protestado</h2><div class="rows">${chart || '<div class="empty">Sem dados</div>'}</div></div>
+      <div class="col"><div class="card"><h2>Mapa de Protestos Brasil</h2>${mapa(l)}</div>
+      <div class="card"><h2>Protestos Pendentes Mês a Mês</h2><div class="rows">${ms.length ? listRows(ms.map((p, n) => ({ t: plabel('months', p), valor: p.valor, qtd: Math.round(p.qtd), cls: n === ms.length - 1 ? '' : 'neu' })), 'valor') : '<div class="empty">Importe um PDF para começar o histórico.</div>'}</div></div></div>
     </section>
     <section class="grid2">
-      <div class="card"><h2>${semanasTitulo(wk)}</h2><div class="muted" style="font-size:12px">Total em aberto em cada consulta semanal. Respeita Negócio e Regional.</div>${semanasChart(wk)}</div>
-      <div class="card"><h2>Estados com maior valor</h2><div class="rows">${listRows(ufs, 'valor')}</div></div>
+      <div class="card"><h2>Protestos Pendentes dia a dia</h2><div class="rows">${wk.length ? listRows(wk.map((p, n) => ({ t: dt(p.date).slice(0, 5), valor: p.valor, qtd: p.qtd, cls: n === wk.length - 1 ? '' : 'neu' })), 'valor') : '<div class="empty">Importe um PDF para começar o histórico.</div>'}</div></div>
+      <div class="card"><h2>Valor protestado por estado</h2><div class="rows">${listRows(ufs, 'valor')}</div></div>
     </section>
     <section class="grid2">
-      <div class="card"><h2>Quantos protestos em cada faixa de valor</h2><div class="muted" style="font-size:12px">Quantidade e valor somado.</div><div class="rows">${listRows(fx, 'qtd')}</div></div>
-      <div class="card"><h2>Tempo pendente dos protestos em aberto</h2><div class="muted" style="font-size:12px">Conta desde a primeira importação em que o título apareceu; o PDF não traz a data do protesto.</div><div class="rows">${listRows(id, 'qtd')}</div></div>
+      <div class="card"><h2>Protestos por faixa de valor</h2><div class="rows">${listRows(fx, 'qtd')}</div></div>
+      <div class="card"><h2 title="Conta desde a primeira importação em que o título apareceu; o PDF não traz a data do protesto.">Há quanto tempo estão pendentes</h2><div class="rows">${listRows(id, 'qtd')}</div></div>
     </section>
-    <section style="margin-top:32px"><h2>Maiores protestos</h2>${tabela(maiores, true)}
+    <section style="margin-top:32px"><h2>Ranking dos maiores protestos</h2>${tabela(maiores, true)}
       <div class="actions"><a class="btn" href="#protestos" style="display:inline-flex;align-items:center;text-decoration:none">Ver todos os ${l.length}</a></div></section>`;
   bindFilters(painel);
   document.querySelectorAll('[data-filial]').forEach(b => b.onclick = () => { sel = sel === b.dataset.filial ? '' : b.dataset.filial; painel(); });
@@ -331,6 +315,7 @@ else $('#export').onclick = async () => { // gera um HTML único e funcional (fi
   const nomes = ['index.html', 'style.css', 'filiais.js', 'cidades.js', 'brasil.js', 'app.js'];
   const src = Object.fromEntries(await Promise.all(nomes.map(async n => [n, await grab(n)])));
   if (nomes.some(n => src[n] == null)) return alert('Para exportar, abra o painel por http://localhost:8765 (python -m http.server 8765).');
+  const fav = await grab('assets/favicon.svg') || '';
   let logo = 'assets/logo.png';
   try { const b = await (await fetch(logo)).blob(); logo = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); } catch (e) {}
   const safe = t => t.replace(/<\/script/gi, '<\\/script');
@@ -338,6 +323,7 @@ else $('#export').onclick = async () => { // gera um HTML único e funcional (fi
   const html = src['index.html']
     .replace('<link rel="stylesheet" href="style.css">', () => '<style>' + src['style.css'] + '</style>')
     .replace('src="assets/logo.png"', () => 'src="' + logo + '"')
+    .replace('href="assets/favicon.svg"', () => 'href="data:image/svg+xml,' + encodeURIComponent(fav) + '"')
     .replace(/<script src="(parser|seed)\.js"><\/script>\n?/g, '')
     .replace(/<script src="([a-z]+)\.js"><\/script>/g, (m, n) => (n === 'app' ? '<script>window.__EXPORT=' + dados + '</script>' : '') + '<script>' + safe(src[n + '.js']) + '</script>')
     .replace('<title>Protestos por filial</title>', () => '<title>Protestos por filial - consulta ' + dt(S.imports.length ? S.imports[S.imports.length - 1].date : '') + '</title>');
