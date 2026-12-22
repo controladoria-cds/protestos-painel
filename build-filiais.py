@@ -16,7 +16,7 @@ out={}
 for r in rows:
     k=dig(r['C'])
     if cnt[k]>1: continue   # CNPJ 0000-00 repetido (totalizadores), não identifica filial
-    out[k]={'cd':r['E'],'nome':r['F'].replace('&amp;','&').strip(),'grupo':r['G'],'regional':r['H']}
+    out[k]={'emp':r.get('D',''),'cd':r['E'],'nome':r['F'].replace('&amp;','&').strip(),'grupo':r['G'],'regional':r['H']}
 bad=[v['nome'] for v in out.values() if '�' in v['nome']]
 print(len(out),'filiais;',len(bad),'nomes com caractere perdido',bad[:6])
 open('filiais.js','w',encoding='utf8').write('window.FILIAIS='+json.dumps(out,ensure_ascii=False)+';')

@@ -48,9 +48,10 @@ function monthF(m) {
 }
 const fmtCnpj = d => d.replace(/\D/g, '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, '$1.$2.$3/$4-$5');
 // Cadastro = planilha (filiais.js) + filiais adicionadas na aba Importar (ficam neste navegador, em S.filiais).
-const cadastro = () => ({ ...window.FILIAIS, ...S.filiais });
-const info = c => { const k = c.replace(/\D/g, ''); return (S.filiais || {})[k] || (window.FILIAIS || {})[k]; };
-const filialNome = c => { const f = info(c); return f ? `${f.cd} - ${f.nome}` : 'Sem cadastro - ' + c; };
+const cadastro = () => Object.fromEntries(Object.keys({ ...window.FILIAIS, ...S.filiais }).map(k => [k, info(k)]));
+const info = c => { const k = c.replace(/\D/g, ''); const b = (window.FILIAIS || {})[k], n = (S.filiais || {})[k]; return n ? { ...b, ...n } : b; };
+const codigo = f => f.emp ? `${f.emp}/${f.cd}` : f.cd; // empresa/filial
+const filialNome = c => { const f = info(c); return f ? `${codigo(f)} - ${f.nome}` : 'Sem cadastro - ' + c; };
 const negocio = i => { const g = (info(i.cnpj) || {}).grupo; return g === 'JBS' || g === 'Seara' ? g : 'Demais'; };
 const regional = i => (info(i.cnpj) || {}).regional || 'Demais Filiais';
 const dias = i => Math.max(0, Math.floor((new Date(i.baixadoEm || today()) - new Date(i.firstSeen)) / 864e5));
@@ -268,15 +269,15 @@ const opcoesReg = cur => regionais().map(r => `<option${r === cur ? ' selected' 
 function mudarRegional(k, regional) {
   const base = (window.FILIAIS || {})[k], nova = { ...info(k), regional };
   S.filiais ||= {};
-  if (base && ['cd', 'nome', 'grupo', 'regional'].every(c => base[c] === nova[c])) delete S.filiais[k]; else S.filiais[k] = nova;
+  if (base && ['emp', 'cd', 'nome', 'grupo', 'regional'].every(c => base[c] === nova[c])) delete S.filiais[k]; else S.filiais[k] = nova;
   save();
 }
 function listaFiliais() {
   const q = limpo(filQ);
-  const l = Object.entries(cadastro()).filter(([k, f]) => !q || [k, f.cd, f.nome, f.grupo, f.regional].some(v => limpo(v).includes(q)))
+  const l = Object.entries(cadastro()).filter(([k, f]) => !q || [k, codigo(f), f.nome, f.grupo, f.regional].some(v => limpo(v).includes(q)))
     .sort((a, b) => a[1].cd - b[1].cd);
   $('#fil-n').textContent = l.length + (l.length === 1 ? ' filial' : ' filiais');
-  $('#fil-b').innerHTML = l.map(([k, f]) => `<tr><td class="num">${esc(f.cd)}</td><td>${esc(f.nome)}</td><td class="num">${fmtCnpj(k)}</td><td>${esc(f.grupo)}</td><td><select data-reg="${k}" aria-label="Regional da filial ${esc(f.cd)}">${opcoesReg(f.regional)}</select></td><td>${(S.filiais || {})[k] ? `<button class="btn sm" data-del="${k}">${(window.FILIAIS || {})[k] ? 'Desfazer edição' : 'Remover'}</button>` : ''}</td></tr>`).join('')
+  $('#fil-b').innerHTML = l.map(([k, f]) => `<tr><td class="num">${esc(codigo(f))}</td><td>${esc(f.nome)}</td><td class="num">${fmtCnpj(k)}</td><td>${esc(f.grupo)}</td><td><select data-reg="${k}" aria-label="Regional da filial ${esc(f.cd)}">${opcoesReg(f.regional)}</select></td><td>${(S.filiais || {})[k] ? `<button class="btn sm" data-del="${k}">${(window.FILIAIS || {})[k] ? 'Desfazer edição' : 'Remover'}</button>` : ''}</td></tr>`).join('')
     || '<tr><td colspan="6">Nenhuma filial encontrada.</td></tr>';
   document.querySelectorAll('[data-reg]').forEach(e => e.onchange = () => { mudarRegional(e.dataset.reg, e.value); listaFiliais(); $(`[data-reg="${e.dataset.reg}"]`)?.focus(); });
   document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm((window.FILIAIS || {})[b.dataset.del] ? 'Voltar essa filial ao que está na planilha?' : 'Remover a filial adicionada neste navegador?')) { delete S.filiais[b.dataset.del]; save(); listaFiliais(); } });
@@ -289,12 +290,12 @@ function bindFiliais() {
     const d = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim()]));
     const k = d.cnpj.replace(/\D/g, ''), out = $('#nova-msg'), erro = t => { out.className = 'msg err'; out.textContent = t; };
     if (k.length !== 14) return erro('O CNPJ precisa ter 14 números.');
-    if (!d.cd || !d.nome || !d.regional) return erro('Preencha código, nome e regional.');
+    if (!d.emp || !d.cd || !d.nome || !d.regional) return erro('Preencha empresa, filial, nome e regional.');
     const ja = info(k);
-    if (ja && !confirm(`Esse CNPJ já está na base: ${ja.cd} - ${ja.nome}. Substituir neste navegador?`)) return;
-    (S.filiais ||= {})[k] = { cd: d.cd, nome: d.nome, grupo: d.grupo, regional: d.regional };
+    if (ja && !confirm(`Esse CNPJ já está na base: ${codigo(ja)} - ${ja.nome}. Substituir neste navegador?`)) return;
+    (S.filiais ||= {})[k] = { emp: d.emp, cd: d.cd, nome: d.nome, grupo: d.grupo, regional: d.regional };
     save(); e.target.reset(); listaFiliais();
-    out.className = 'msg'; out.textContent = `Filial ${d.cd} - ${d.nome} adicionada.`;
+    out.className = 'msg'; out.textContent = `Filial ${codigo(d)} - ${d.nome} adicionada.`;
   };
 }
 function importar() {
@@ -309,6 +310,7 @@ function importar() {
       <p class="muted">Filiais adicionadas e regionais editadas valem só neste navegador e no HTML exportado dele.</p>
       <form class="nova" id="nova">
         <label>CNPJ<input type="text" name="cnpj" required inputmode="numeric" placeholder="00.000.000/0000-00"></label>
+        <label>Código da empresa<input type="text" name="emp" required></label>
         <label>Código da filial<input type="text" name="cd" required></label>
         <label class="wide">Nome da filial<input type="text" name="nome" required></label>
         <label>Negócio<select name="grupo"><option>JBS</option><option>Seara</option><option>SWIFT</option><option>Outras</option></select></label>
