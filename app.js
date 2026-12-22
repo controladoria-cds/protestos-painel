@@ -263,14 +263,23 @@ function protestos() {
 // ---------- Importar ----------
 let pending = [], msg = '', filQ = '';
 const limpo = t => norm(t).replace(/ /g, '');
+const regionais = () => [...new Set(['Alex Borba', 'Demais Filiais', ...Object.values(cadastro()).map(f => f.regional)])];
+const opcoesReg = cur => regionais().map(r => `<option${r === cur ? ' selected' : ''}>${esc(r)}</option>`).join('');
+function mudarRegional(k, regional) {
+  const base = (window.FILIAIS || {})[k], nova = { ...info(k), regional };
+  S.filiais ||= {};
+  if (base && ['cd', 'nome', 'grupo', 'regional'].every(c => base[c] === nova[c])) delete S.filiais[k]; else S.filiais[k] = nova;
+  save();
+}
 function listaFiliais() {
   const q = limpo(filQ);
   const l = Object.entries(cadastro()).filter(([k, f]) => !q || [k, f.cd, f.nome, f.grupo, f.regional].some(v => limpo(v).includes(q)))
     .sort((a, b) => a[1].cd - b[1].cd);
   $('#fil-n').textContent = l.length + (l.length === 1 ? ' filial' : ' filiais');
-  $('#fil-b').innerHTML = l.map(([k, f]) => `<tr><td class="num">${esc(f.cd)}</td><td>${esc(f.nome)}</td><td class="num">${fmtCnpj(k)}</td><td>${esc(f.grupo)}</td><td>${esc(f.regional)}</td><td>${(S.filiais || {})[k] ? `<button class="btn sm" data-del="${k}">Remover</button>` : ''}</td></tr>`).join('')
+  $('#fil-b').innerHTML = l.map(([k, f]) => `<tr><td class="num">${esc(f.cd)}</td><td>${esc(f.nome)}</td><td class="num">${fmtCnpj(k)}</td><td>${esc(f.grupo)}</td><td><select data-reg="${k}" aria-label="Regional da filial ${esc(f.cd)}">${opcoesReg(f.regional)}</select></td><td>${(S.filiais || {})[k] ? `<button class="btn sm" data-del="${k}">${(window.FILIAIS || {})[k] ? 'Desfazer edição' : 'Remover'}</button>` : ''}</td></tr>`).join('')
     || '<tr><td colspan="6">Nenhuma filial encontrada.</td></tr>';
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm('Remover a filial adicionada neste navegador?')) { delete S.filiais[b.dataset.del]; save(); listaFiliais(); } });
+  document.querySelectorAll('[data-reg]').forEach(e => e.onchange = () => { mudarRegional(e.dataset.reg, e.value); listaFiliais(); $(`[data-reg="${e.dataset.reg}"]`)?.focus(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm((window.FILIAIS || {})[b.dataset.del] ? 'Voltar essa filial ao que está na planilha?' : 'Remover a filial adicionada neste navegador?')) { delete S.filiais[b.dataset.del]; save(); listaFiliais(); } });
 }
 function bindFiliais() {
   listaFiliais();
@@ -297,14 +306,13 @@ function importar() {
         ${msg ? `<div class="msg ${/^Erro/.test(msg) ? 'err' : ''}">${esc(msg)}</div>` : ''}</div>
     </div>
     <div class="card" style="margin-top:16px"><h2>Adicionar filial</h2>
-      <p class="muted">A filial adicionada vale só neste navegador e no HTML exportado dele.</p>
+      <p class="muted">Filiais adicionadas e regionais editadas valem só neste navegador e no HTML exportado dele.</p>
       <form class="nova" id="nova">
         <label>CNPJ<input type="text" name="cnpj" required inputmode="numeric" placeholder="00.000.000/0000-00"></label>
         <label>Código da filial<input type="text" name="cd" required></label>
         <label class="wide">Nome da filial<input type="text" name="nome" required></label>
         <label>Negócio<select name="grupo"><option>JBS</option><option>Seara</option><option>SWIFT</option><option>Outras</option></select></label>
-        <label>Regional<input type="text" name="regional" required list="regs" value="Demais Filiais"></label>
-        <datalist id="regs">${[...new Set(Object.values(cadastro()).map(f => f.regional))].map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+        <label>Regional<select name="regional">${opcoesReg('Demais Filiais')}</select></label>
         <button class="btn pri">Adicionar filial</button>
       </form>
       <div id="nova-msg" role="status"></div></div>
