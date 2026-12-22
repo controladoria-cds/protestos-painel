@@ -165,22 +165,15 @@ function semanasChart(wk) {
   return `<svg class="wk" viewBox="0 0 ${W} ${H}" role="img" aria-label="Valor protestado por semana">${wk.map((p, n) => { const h = Math.max(2, p.valor / mx * 150), x = gap + n * (bw + gap), last = n === wk.length - 1;
     return `<rect x="${x}" y="${184 - h}" width="${bw}" height="${h}" rx="3" class="${last ? 'wk-now' : 'wk-old'}"><title>${dt(p.date)}: ${brl0(p.valor)}, ${p.qtd} protestos</title></rect><text x="${x + bw / 2}" y="${176 - h}" text-anchor="middle" class="wk-v">${mi(p.valor)}</text><text x="${x + bw / 2}" y="208" text-anchor="middle" class="wk-l">${dt(p.date).slice(0, 5)}</text>`; }).join('')}</svg>`;
 }
-// Situação da filial entre as duas últimas consultas. Mesma tabela no Painel e no Histórico.
-const SIT = { nova: 'Nova', manteve: 'Não resolvida', resolvida: 'Resolvida' };
-const situacao = (prev, last, c) => !prev.f[c] ? 'nova' : last.f[c] ? 'manteve' : 'resolvida';
 function histTabela(kind) {
   const P = histSeries(kind);
   if (!P.length) return '<div class="empty">Ainda não há consultas importadas.</div>';
-  const v = (p, c) => (p.f[c] || [0])[0], last = P[P.length - 1], prev = P[P.length - 2];
-  const all = [...new Set(P.flatMap(p => p.cs))];
-  const sit = c => prev && (prev.f[c] || last.f[c]) ? situacao(prev, last, c) : ''; // '' = fora das duas últimas consultas
-  const ordem = c => { const n = ['nova', 'manteve', 'resolvida'].indexOf(sit(c)); return n < 0 ? 3 : n; };
-  all.sort((a, b) => ordem(a) - ordem(b) || v(last, b) - v(last, a) || (prev ? v(prev, b) - v(prev, a) : 0));
+  const all = [...new Set(P.flatMap(p => p.cs))], v = (p, c) => (p.f[c] || [0])[0], last = P[P.length - 1], prev = P[P.length - 2];
+  all.sort((a, b) => v(last, b) - v(last, a) || P.reduce((x, p) => x + v(p, b) - v(p, a), 0));
   const delta = d => d === 0 ? '—' : `<span class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${brl0(Math.abs(d))}</span>`;
-  const resumo = !prev ? '<p class="muted">A situação aparece a partir da segunda consulta.</p>' : `<div class="sits">${Object.entries(SIT).map(([k, t]) => { const x = all.filter(c => sit(c) === k); return `<div class="sit-box ${k}"><div class="v num">${x.length}</div><div><b>${t}${x.length === 1 ? '' : 's'}</b><div class="muted num">${brl0(x.reduce((s, c) => s + v(k === 'resolvida' ? prev : last, c), 0))}</div></div></div>`; }).join('')}</div>`;
-  return `${resumo}<div class="tw hist-t"><table><thead><tr><th class="r-">#</th><th>Filial</th>${prev ? '<th>Situação</th>' : ''}${P.map(p => `<th class="r-">${plabel(kind, p)}</th>`).join('')}${prev ? '<th class="r-">Variação</th>' : ''}</tr></thead><tbody>
-    ${all.map((c, n) => `<tr><td class="r- num">${n + 1}</td><td>${esc(filialNome(c))}</td>${prev ? `<td>${sit(c) ? `<span class="sit ${sit(c)}">${SIT[sit(c)]}</span>` : '—'}</td>` : ''}${P.map(p => `<td class="r- num">${p.f[c] && hflt(c) ? brl0(v(p, c)) : '—'}</td>`).join('')}${prev ? `<td class="r- num">${delta(v(last, c) - v(prev, c))}</td>` : ''}</tr>`).join('')}
-    <tr class="tot"><td></td><td>Total</td>${prev ? '<td></td>' : ''}${P.map(p => `<td class="r- num">${brl0(p.valor)}</td>`).join('')}${prev ? `<td class="r- num">${delta(last.valor - prev.valor)}</td>` : ''}</tr></tbody></table></div>`;
+  return `<div class="tw"><table><thead><tr><th class="r-">#</th><th>Filial</th>${P.map(p => `<th class="r-">${plabel(kind, p)}</th>`).join('')}${prev ? '<th class="r-">Variação</th>' : ''}</tr></thead><tbody>
+    ${all.map((c, n) => `<tr><td class="r- num">${n + 1}</td><td>${esc(filialNome(c))}</td>${P.map(p => `<td class="r- num">${p.f[c] && hflt(c) ? brl0(v(p, c)) : '—'}</td>`).join('')}${prev ? `<td class="r- num">${delta(v(last, c) - v(prev, c))}</td>` : ''}</tr>`).join('')}
+    <tr class="tot"><td></td><td>Total</td>${P.map(p => `<td class="r- num">${brl0(p.valor)}</td>`).join('')}${prev ? `<td class="r- num">${delta(last.valor - prev.valor)}</td>` : ''}</tr></tbody></table></div>`;
 }
 function abrirHist(kind = 'months') {
   const d = $('#hist');
@@ -205,7 +198,6 @@ function painel() {
 
   $('#app').innerHTML = `
     ${filtersHTML()}
-    <section class="card semana"><h2>Pendências da semana por filial</h2>${histTabela('weeks')}</section>
     <section class="kpis">
       <div class="card kpi big"><div class="l">Valor protestado</div><div class="v">${brl0(total)}</div></div>
       <div class="card kpi"><div class="l">Protestos</div><div class="v">${l.length}</div></div>
@@ -306,7 +298,7 @@ function importar() {
     </div>
     <div class="card" style="margin-top:16px"><h2>Adicionar filial</h2>
       <p class="muted">A filial adicionada vale só neste navegador e no HTML exportado dele.</p>
-      <form class="filial-form" id="nova">
+      <form class="nova" id="nova">
         <label>CNPJ<input type="text" name="cnpj" required inputmode="numeric" placeholder="00.000.000/0000-00"></label>
         <label>Código da filial<input type="text" name="cd" required></label>
         <label class="wide">Nome da filial<input type="text" name="nome" required></label>
