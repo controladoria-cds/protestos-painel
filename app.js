@@ -47,7 +47,9 @@ function monthF(m) {
   return { f, date: ws.map(w => w.date).sort().pop() };
 }
 const fmtCnpj = d => d.replace(/\D/g, '').replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2}).*$/, '$1.$2.$3/$4-$5');
-const info = c => (window.FILIAIS || {})[c.replace(/\D/g, '')];
+// Cadastro = planilha (filiais.js) + filiais adicionadas na aba Importar (ficam neste navegador, em S.filiais).
+const cadastro = () => ({ ...window.FILIAIS, ...S.filiais });
+const info = c => { const k = c.replace(/\D/g, ''); return (S.filiais || {})[k] || (window.FILIAIS || {})[k]; };
 const filialNome = c => { const f = info(c); return f ? `${f.cd} - ${f.nome}` : 'Sem cadastro - ' + c; };
 const negocio = i => { const g = (info(i.cnpj) || {}).grupo; return g === 'JBS' || g === 'Seara' ? g : 'Demais'; };
 const regional = i => (info(i.cnpj) || {}).regional || 'Demais Filiais';
@@ -191,7 +193,7 @@ function painel() {
   const fx = faixas(l, FAIXAS, i => i.valor), id = faixas(l.filter(aberto), IDADES, dias);
   id[3].cls = 'warn';
   const ufs = Object.values(l.reduce((m, i) => { (m[i.uf] ||= { t: i.uf, qtd: 0, valor: 0 }); m[i.uf].qtd++; m[i.uf].valor += i.valor; return m; }, {})).sort((a, b) => b.valor - a.valor).slice(0, 7);
-  const maiores = [...l].sort((a, b) => b.valor - a.valor).slice(0, 8);
+  const maiores = consolidar(l).slice(0, 8);
   const ms = histSeries('months'), wk = histSeries('weeks'), dv = wk.length > 1 ? wk[wk.length - 1].valor - wk[wk.length - 2].valor : 0;
 
   $('#app').innerHTML = `
@@ -215,42 +217,77 @@ function painel() {
       <div class="card"><h2>Protestos por faixa de valor</h2><div class="rows">${listRows(fx, 'qtd')}</div></div>
       <div class="card"><h2 title="Conta desde a primeira importação em que o título apareceu; o PDF não traz a data do protesto.">Há quanto tempo estão pendentes</h2><div class="rows">${listRows(id, 'qtd')}</div></div>
     </section>
-    <section style="margin-top:32px"><h2>Ranking dos maiores protestos</h2>${tabela(maiores, true)}
-      <div class="actions"><a class="btn" href="#protestos" style="display:inline-flex;align-items:center;text-decoration:none">Ver todos os ${l.length}</a></div></section>`;
+    <section style="margin-top:32px"><h2>Ranking das filiais por valor protestado</h2>${tabela(maiores, true)}
+      <div class="actions"><a class="btn" href="#protestos" style="display:inline-flex;align-items:center;text-decoration:none">Ver todas as ${top.length} filiais</a></div></section>`;
   bindFilters(painel);
   document.querySelectorAll('[data-filial]').forEach(b => b.onclick = () => { sel = sel === b.dataset.filial ? '' : b.dataset.filial; painel(); });
   bindRows(painel);
 }
 
-// ---------- tabela ----------
-const COLS = [['filial', 'Filial'], ['uf', 'UF'], ['cidade', 'Cidade'], ['valor', 'Valor', 1], ['custas', 'Custas', 1], ['dias', 'Dias', 1]];
-const val = (i, k) => k === 'filial' ? filialNome(i.cnpj) : k === 'dias' ? dias(i) : i[k];
+// ---------- tabela (uma linha por filial) ----------
+const COLS = [['filial', 'Filial'], ['uf', 'UF'], ['cidade', 'Cidade'], ['qtd', 'Protestos', 1], ['valor', 'Valor', 1], ['custas', 'Custas', 1], ['dias', 'Dias', 1]];
+let aberta = ''; // filial com os protestos abertos na tabela
+function consolidar(l) {
+  const uni = a => [...new Set(a)];
+  return porFilial(l).map(t => {
+    const itens = l.filter(i => i.cnpj === t.cnpj).sort((a, b) => b.valor - a.valor), cid = uni(itens.map(i => i.cidade));
+    return { ...t, itens, filial: filialNome(t.cnpj), uf: uni(itens.map(i => i.uf)).join(', '), cidade: cid.length > 1 ? cid.length + ' cidades' : cid[0], custas: sum(itens, i => i.custas || 0), dias: t.maxDias, hot: itens.some(i => aberto(i) && dias(i) > 90) };
+  });
+}
+const dinheiro = v => v ? brl(v) : '—';
 function tabela(l, compact) {
   if (!l.length) return '<div class="tw"><div class="empty">Nenhum protesto com esses filtros.</div></div>';
-  const cols = compact ? COLS.filter(c => c[0] !== 'custas') : COLS;
-  return `<div class="tw"><table><thead><tr><th class="r-">#</th>${cols.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map((i, n) => `<tr><td class="r- num">${n + 1}</td>
-    <td title="${i.cnpj}">${esc(filialNome(i.cnpj))}</td><td>${i.uf}</td><td title="${esc(i.cartorio)}">${esc(i.cidade)}</td>
-    <td class="r- num">${brl(i.valor)}</td>${compact ? '' : `<td class="r- num">${i.custas ? brl(i.custas) : '—'}</td>`}
-    <td class="r- num ${aberto(i) && dias(i) > 90 ? 'age-hot' : ''}">${dias(i)}</td></tr>`).join('')}</tbody></table></div>`;
+  const detalhe = t => t.itens.map(i => `<tr class="det"><td></td><td>${esc(i.cartorio)}</td><td>${i.uf}</td><td>${esc(i.cidade)}</td><td></td><td class="r- num">${brl(i.valor)}</td><td class="r- num">${dinheiro(i.custas)}</td><td class="r- num">${dias(i)}</td></tr>`).join('');
+  return `<div class="tw"><table><thead><tr><th class="r-">#</th>${COLS.map(c => `<th class="${c[2] ? 'r-' : ''}" data-sort="${c[0]}"${compact ? '' : ' tabindex=0'}>${c[1]}${!compact && sort.k === c[0] ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr></thead><tbody>${l.map((t, n) => `<tr><td class="r- num">${n + 1}</td>
+    <td title="${t.cnpj}"><button class="lnk" data-abre="${t.cnpj}" aria-expanded="${aberta === t.cnpj}">${esc(t.filial)}</button></td><td>${t.uf}</td><td>${esc(t.cidade)}</td>
+    <td class="r- num">${t.qtd}</td><td class="r- num">${brl(t.valor)}</td><td class="r- num">${dinheiro(t.custas)}</td>
+    <td class="r- num ${t.hot ? 'age-hot' : ''}">${t.dias}</td></tr>${aberta === t.cnpj ? detalhe(t) : ''}`).join('')}</tbody></table></div>`;
 }
 function bindRows(rerender) {
-  document.querySelectorAll('th[data-sort]').forEach(h => { if (h.tabIndex < 0) return; const go = () => { const k = h.dataset.sort; sort = { k, dir: sort.k === k ? -sort.dir : (k === 'valor' || k === 'dias' ? -1 : 1) }; rerender(); }; h.onclick = go; h.onkeydown = e => e.key === 'Enter' && go(); });
+  document.querySelectorAll('[data-abre]').forEach(b => b.onclick = () => { const c = b.dataset.abre; aberta = aberta === c ? '' : c; rerender(); $(`[data-abre="${c}"]`)?.focus(); });
+  document.querySelectorAll('th[data-sort]').forEach(h => { if (h.tabIndex < 0) return; const go = () => { const k = h.dataset.sort; sort = { k, dir: sort.k === k ? -sort.dir : (['valor', 'custas', 'qtd', 'dias'].includes(k) ? -1 : 1) }; rerender(); }; h.onclick = go; h.onkeydown = e => e.key === 'Enter' && go(); });
 }
 function protestos() {
-  const l = byStatus(pool()).sort((a, b) => { const x = val(a, sort.k), y = val(b, sort.k); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
+  const l = consolidar(byStatus(pool())).sort((a, b) => { const x = a[sort.k], y = b[sort.k]; return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
   $('#app').innerHTML = `
     ${filtersHTML()}${tabela(l)}<div class="actions"><button class="btn" id="csv">Exportar CSV</button></div>`;
   bindFilters(protestos); bindRows(protestos);
   $('#csv').onclick = () => {
-    const h = ['#', 'Filial', 'CNPJ', 'UF', 'Cidade', 'Cartório', 'Valor', 'Custas', 'Dias'];
-    const rows = l.map((i, n) => [n + 1, filialNome(i.cnpj), i.cnpj, i.uf, i.cidade, i.cartorio, i.valor.toFixed(2).replace('.', ','), i.custas.toFixed(2).replace('.', ','), dias(i)]);
+    const h = ['#', 'Filial', 'CNPJ', 'UF', 'Cidade', 'Protestos', 'Valor', 'Custas', 'Dias (mais antigo)'];
+    const rows = l.map((t, n) => [n + 1, t.filial, t.cnpj, t.uf, t.cidade, t.qtd, t.valor.toFixed(2).replace('.', ','), t.custas.toFixed(2).replace('.', ','), t.dias]);
     const csv = [h, ...rows].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'protestos.csv'; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = 'protestos-por-filial.csv'; a.click();
   };
 }
 
 // ---------- Importar ----------
-let pending = [], msg = '';
+let pending = [], msg = '', filQ = '';
+const limpo = t => norm(t).replace(/ /g, '');
+function listaFiliais() {
+  const q = limpo(filQ);
+  const l = Object.entries(cadastro()).filter(([k, f]) => !q || [k, f.cd, f.nome, f.grupo, f.regional].some(v => limpo(v).includes(q)))
+    .sort((a, b) => a[1].cd - b[1].cd);
+  $('#fil-n').textContent = l.length + (l.length === 1 ? ' filial' : ' filiais');
+  $('#fil-b').innerHTML = l.map(([k, f]) => `<tr><td class="num">${esc(f.cd)}</td><td>${esc(f.nome)}</td><td class="num">${fmtCnpj(k)}</td><td>${esc(f.grupo)}</td><td>${esc(f.regional)}</td><td>${(S.filiais || {})[k] ? `<button class="btn sm" data-del="${k}">Remover</button>` : ''}</td></tr>`).join('')
+    || '<tr><td colspan="6">Nenhuma filial encontrada.</td></tr>';
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (confirm('Remover a filial adicionada neste navegador?')) { delete S.filiais[b.dataset.del]; save(); listaFiliais(); } });
+}
+function bindFiliais() {
+  listaFiliais();
+  $('#fil-q').oninput = e => { filQ = e.target.value; listaFiliais(); };
+  $('#nova').onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim()]));
+    const k = d.cnpj.replace(/\D/g, ''), out = $('#nova-msg'), erro = t => { out.className = 'msg err'; out.textContent = t; };
+    if (k.length !== 14) return erro('O CNPJ precisa ter 14 números.');
+    if (!d.cd || !d.nome || !d.regional) return erro('Preencha código, nome e regional.');
+    const ja = info(k);
+    if (ja && !confirm(`Esse CNPJ já está na base: ${ja.cd} - ${ja.nome}. Substituir neste navegador?`)) return;
+    (S.filiais ||= {})[k] = { cd: d.cd, nome: d.nome, grupo: d.grupo, regional: d.regional };
+    save(); e.target.reset(); listaFiliais();
+    out.className = 'msg'; out.textContent = `Filial ${d.cd} - ${d.nome} adicionada.`;
+  };
+}
 function importar() {
   const hist = S.imports.map(x => `<div class="muted">${dt(x.date)} · ${esc(x.file)} · ${x.count} protestos</div>`).reverse().join('');
   $('#app').innerHTML = `<h1>Importar</h1><p class="sub">Protestos entram pelo PDF da consulta. Ao escolher o arquivo, a importação já acontece. Reimportar atualiza sem perder situação nem anotações. O que sumiu da consulta vira baixado.</p>
@@ -259,13 +296,29 @@ function importar() {
         <div class="drop" id="drop"><p>Solte um ou mais PDFs aqui</p><input type="file" id="pdf" accept="application/pdf" multiple></div>
         ${msg ? `<div class="msg ${/^Erro/.test(msg) ? 'err' : ''}">${esc(msg)}</div>` : ''}</div>
     </div>
+    <div class="card" style="margin-top:16px"><h2>Adicionar filial</h2>
+      <p class="muted">A filial adicionada vale só neste navegador e no HTML exportado dele.</p>
+      <form class="nova" id="nova">
+        <label>CNPJ<input type="text" name="cnpj" required inputmode="numeric" placeholder="00.000.000/0000-00"></label>
+        <label>Código da filial<input type="text" name="cd" required></label>
+        <label class="wide">Nome da filial<input type="text" name="nome" required></label>
+        <label>Negócio<select name="grupo"><option>JBS</option><option>Seara</option><option>SWIFT</option><option>Outras</option></select></label>
+        <label>Regional<input type="text" name="regional" required list="regs" value="Demais Filiais"></label>
+        <datalist id="regs">${[...new Set(Object.values(cadastro()).map(f => f.regional))].map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+        <button class="btn pri">Adicionar filial</button>
+      </form>
+      <div id="nova-msg" role="status"></div></div>
+    <div class="card" style="margin-top:16px"><h2>Filiais na base</h2>
+      <div class="filters"><label>Pesquisar<input type="search" id="fil-q" placeholder="Código, nome, CNPJ, regional" value="${esc(filQ)}"></label><span class="muted" id="fil-n" role="status"></span></div>
+      <div class="tw lista"><table><thead><tr><th>Código</th><th>Nome</th><th>CNPJ</th><th>Negócio</th><th>Regional</th><th></th></tr></thead><tbody id="fil-b"></tbody></table></div></div>
     <div class="card" style="margin-top:16px"><h2>Histórico</h2><div class="rows" style="gap:8px">${hist || '<span class="muted">Nada importado.</span>'}</div>
       <div class="actions"><button class="btn sm" id="wipe">Apagar todos os dados deste navegador</button></div></div>`;
+  bindFiliais();
   const dz = $('#drop');
   dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over');
   dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); lerPdfs(e.dataTransfer.files); };
   $('#pdf').onchange = e => lerPdfs(e.target.files);
-  $('#wipe').onclick = () => { if (confirm('Apagar protestos, nomes e histórico deste navegador? Não dá para desfazer.')) { localStorage.removeItem(KEY); S = { items: [], imports: [], hist: { weeks: {}, months: {} } }; pending = []; msg = 'Dados apagados.'; importar(); asof(); } };
+  $('#wipe').onclick = () => { if (confirm('Apagar protestos e histórico deste navegador? As filiais adicionadas são mantidas. Não dá para desfazer.')) { S = { items: [], imports: [], hist: { weeks: {}, months: {} }, filiais: S.filiais }; save(); pending = []; msg = 'Dados apagados.'; importar(); asof(); } };
 }
 const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Sem acesso a ' + src)); document.head.appendChild(s); });
 async function lerPdfs(files) {
